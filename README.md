@@ -1,11 +1,11 @@
 # QEHT — terrain and road-drainage hydrology for QGIS
 
-> **South Carolina / US customary fork (1.3.0-sc.1).** This is a modified copy of
+> **South Carolina / US customary fork (1.3.0-sc.2).** This is a modified copy of
 > [QEHT 1.3.0](https://github.com/EdmondAkello/qeht) by Edmond Akello, GPL-2.0-or-later, adapted
 > for roadway drainage work in South Carolina. Changes: DEMs in feet are refused by the routing
-> tools and converted by Prepare DEM; tables and the workbook are written in US customary units
-> (ft, mi, acres, mi², in); stream threshold in acres and P2 in inches; NLCD land cover is
-> recognised. Start with [docs/SC_REVIEW.md](docs/SC_REVIEW.md) (review and limits) and
+> tools and converted by Prepare DEM; every dialog input, report, crossing sheet, KMZ, table and
+> the workbook are in US customary units (ft, mi, acres, mi², in; the calculation and the
+> GeoPackage stay in metres); NLCD land cover is recognised; wetlands are CN 98. Start with [docs/SC_REVIEW.md](docs/SC_REVIEW.md) (review and limits) and
 > [docs/SC_USAGE.md](docs/SC_USAGE.md) (how to run it in SC). Changed files are listed in
 > [NOTICE.md](NOTICE.md). The badges, install instructions and validation figures below describe
 > the upstream project. Do not install this next to the official QEHT plugin.

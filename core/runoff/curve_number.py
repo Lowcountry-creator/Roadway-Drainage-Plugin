@@ -42,12 +42,16 @@ PROXY by judgement:
     71 Grassland / herbaceous      Pasture, grassland or range (condition)
     81 Pasture / hay               Pasture, grassland or range (condition)
     82 Cultivated crops            Row crops, straight row
-    90, 95 Wetlands, 12 Ice        no TR-55 cover - no CN unless the user's
-                                   lookup gives one. Wetlands are a large
-                                   share of Lowcountry catchments: read
-                                   cn_coverage_pct and lc_pct_wetland, and
-                                   set a wetland CN by the reviewing agency's
-                                   practice in a lookup CSV.
+    90, 95 Wetlands                98 for every soil group (fork 1.3.0-sc.2).
+                                   TR-55 has no wetland cover; 98 is the
+                                   fork owner's standing choice (saturated,
+                                   water at or near the surface), the value
+                                   TR-55 Table 2-2 gives impervious surfaces.
+                                   It is a user decision, not a TR-55 value:
+                                   override it in a lookup CSV where the
+                                   reviewing agency uses another. Applies to
+                                   WorldCover 90 / 95 too (same codes).
+    12 Perennial ice / snow        no CN
 
 Condition good / fair / poor is a run parameter (default fair). Dual HSGs
 (A/D, B/D, C/D) are used as D (undrained).
@@ -81,6 +85,8 @@ TR55 = {  # (cover, {condition: (A, B, C, D)})
     # NLCD classes (fork addition; TR-55 1986 Table 2-2, same values as the rows above
     # where the TR-55 cover is the same)
     11: ("Open water (convention)", {"any": (100, 100, 100, 100)}),
+    90: ("Wetland (user decision, not a TR-55 cover)", {"any": (98, 98, 98, 98)}),
+    95: ("Wetland (user decision, not a TR-55 cover)", {"any": (98, 98, 98, 98)}),
     21: ("Open space (lawns, parks)",
          {"poor": (68, 79, 86, 89), "fair": (49, 69, 79, 84), "good": (39, 61, 74, 80)}),
     22: ("Residential, 1/4 acre lots, 38% impervious", {"any": (61, 75, 83, 87)}),
@@ -123,7 +129,7 @@ def lookup_id(condition, user_path=None):
     if user_path:
         return f"user lookup {user_path}"
     return (f"TR-55 (1986) Table 2-2, {condition} condition, matched to ESA WorldCover or NLCD "
-            "classes (QEHT proxy)")
+            "classes (QEHT proxy); wetlands 98 by user decision")
 
 
 def read_lookup_csv(path, value_name="CN"):

@@ -16,6 +16,7 @@ import html
 import json
 import math
 
+from .. import units_us as U
 from ..interop import gpkg
 from .characteristics import characteristics_rows
 
@@ -80,6 +81,49 @@ def _fmt(v, nd=3):
             return f"{v:,.1f}"
         return f"{v:.{nd}g}" if abs(v) < 1 else f"{v:.{nd}f}".rstrip("0").rstrip(".")
     return _e(v)
+
+
+def _dv(field, v):
+    """A package field's value in the display units (unchanged in SI mode)."""
+    return U.disp_value(field, v)
+
+
+def _fv(r, k):
+    """Formatted table cell for field k of row r, in the display units; chainage
+    becomes 100-ft stationing in US mode."""
+    v = r.get(k)
+    if isinstance(v, str):
+        return _e(v)
+    if U.is_us() and k in U.CHAINAGE_FIELDS:
+        return _e(U.station(v)) if _has(v) else "–"
+    return _fmt(_dv(k, v))
+
+
+def _hd(c):
+    """Column heading: the field name with the display unit (area_km2 -> area_ac)."""
+    if U.is_us() and c in U.CHAINAGE_FIELDS:
+        return c.replace("chainage", "station").replace("_m", "")
+    return U.disp_field(c) if U.is_us() and c.replace("_", "").isalnum() and c.islower() else c
+
+
+# run-metadata values that are SI numbers stored as text, by key
+MD_UNITS = {"cell_size_m": "m", "stream_threshold_km2": "km2", "sheet_cap_m": "m",
+            "channel_slope_m": "m", "chainage_start_m": "m", "soil_depth_cm": "cm"}
+
+
+def _md(md, key):
+    """A run-metadata value in the display units."""
+    return U.convert_numbers(md.get(key), MD_UNITS[key]) if key in MD_UNITS else md.get(key)
+
+
+def _lbl(text):
+    """A label written with SI units, in the display units."""
+    if not U.is_us():
+        return text
+    for a, b in (("(km²)", "(ac)"), ("(m/m)", "(ft/ft)"), ("(mm)", "(in)"), ("(cm)", "(in)"),
+                 ("(m)", "(ft)"), ("chainage", "station"), ("Chainage", "Station")):
+        text = text.replace(a, b)
+    return text
 
 
 def _json(md, key):
@@ -170,10 +214,7 @@ def plan_svg(package_path, tables, width=1040, height=560, background=None):
     out.append(f'<g transform="translate({width - 34},{40})"><path d="M0,-18 L7,6 L0,1 L-7,6 Z" '
                'fill="#1f2a44"/><text x="0" y="20" font-size="11" text-anchor="middle" '
                'fill="#1f2a44">N</text></g>')
-    target = span / 5
-    mag = 10 ** math.floor(math.log10(target))
-    bar = max(m * mag for m in (1, 2, 5) if m * mag <= target)
-    lab = f"{bar / 1000:g} km" if bar >= 1000 else f"{bar:g} m"
+    bar, lab = U.scale_bar(span / 5)
     out.append(f'<g transform="translate({pad},{height - 16})"><rect width="{bar * s:.1f}" '
                'height="4" fill="#1f2a44"/>'
                f'<text x="{bar * s + 6:.1f}" y="5" font-size="11" fill="#1f2a44">{lab}</text></g>')
@@ -182,7 +223,7 @@ def plan_svg(package_path, tables, width=1040, height=560, background=None):
 
 
 def _table(cols, rows, num=()):
-    h = "".join(f'<th class="{"n" if c in num else ""}">{_e(c)}</th>' for c in cols)
+    h = "".join(f'<th class="{"n" if c in num else ""}">{_e(_hd(c))}</th>' for c in cols)
     body = []
     for r in rows:
         body.append("<tr>" + "".join(f'<td class="{"n" if c in num else ""}">{r.get(c, "")}</td>'
@@ -212,12 +253,13 @@ def build_report(package_path, title=None, extra=None):
              "(<code>qeht_run_metadata</code> and its layers); nothing is recalculated. "
              "Print from a browser (Save as PDF) for an appendix.</div>")
     cards = [("Crossings", f"{len(rows) - n_prop}" + (f" + {n_prop} proposed" if n_prop else "")),
-             ("Largest catchment", f"{max(areas):,.3g} km²" if areas else "–"),
-             ("Smallest catchment", f"{min(areas):,.3g} km²" if areas else "–"),
-             ("Cell size", f"{_e(md.get('cell_size_m'))} m"),
+             ("Largest catchment", U.tarea(max(areas), ",.3g") if areas else "–"),
+             ("Smallest catchment", U.tarea(min(areas), ",.3g") if areas else "–"),
+             ("Cell size", f"{_e(_md(md, 'cell_size_m'))} {U.disp_unit('m')}"),
              ("CRS", f"EPSG:{_e(md.get('crs_epsg'))}"),
              ("Flat method", _e(md.get("flat_method"))),
-             ("Stream threshold", f"{_fmt(_f(md.get('stream_threshold_km2')))} km²")]
+             ("Stream threshold", (U.tarea(_f(md.get('stream_threshold_km2'))) if U.is_us() else
+                                  f"{_fmt(_f(md.get('stream_threshold_km2')))} km²"))]
     if flat:
         cards.append(("Flat-sensitive outlets", str(sum(1 for v in flat.values()
                                                         if v.get("flat_sensitive")))))
@@ -240,7 +282,7 @@ def build_report(package_path, title=None, extra=None):
            "cn_export", "map_mm"}
     srows = []
     for r in rows:
-        d = {c: _fmt(r.get(c)) for c in show}
+        d = {c: _fv(r, c) for c in show}
         d["status"] = (f"<span class='tag {'p' if r.get('status') == 'proposed' else 'e'}'>"
                        f"{'proposed by QEHT' if r.get('status') == 'proposed' else 'input'}</span>")
         if r.get("flat_sensitive"):
@@ -250,7 +292,7 @@ def build_report(package_path, title=None, extra=None):
         srows.append(d)
     P.append("<h2>Crossing schedule</h2>" + _table(show, srows, num))
     P.append("<p class='sub'>The full table (every characteristic) is "
-             "<code>tables/catchment_characteristics.csv</code> for a pipeline run; field "
+             "<code>tables/catchment_characteristics" + ("_us" if U.is_us() else "") + ".csv</code> for a pipeline run; field "
              "meanings and units are in the package's <code>qeht_field_dictionary</code>.</p>")
 
     # review register (1.2)
@@ -270,7 +312,7 @@ def build_report(package_path, title=None, extra=None):
                             [{"finding_id": _e(r["finding_id"]),
                               "severity": f"<span class='flag'>{_e(r['severity'])}</span>"
                               if r["severity"] == "high" else _e(r["severity"]),
-                              "outlet_uid": _e(r["outlet_uid"]), "chainage_m": _fmt(r["chainage_m"]),
+                              "outlet_uid": _e(r["outlet_uid"]), "chainage_m": _fv(r, "chainage_m"),
                               "finding": _e(r["finding"]), "evidence": _e(r["evidence"])}
                              for r in top], {"chainage_m"}))
 
@@ -288,8 +330,8 @@ def build_report(package_path, title=None, extra=None):
         frows = []
         flagged = {u: v for u, v in flat.items() if v.get("flat_sensitive") or v.get("flat_moved")}
         for uid, v in sorted(flagged.items(), key=lambda kv: -(kv[1].get("flat_sensitivity_pct") or 0)):
-            frows.append({"outlet_uid": _e(uid), "area_barnes_km2": _fmt(v.get("area_barnes_km2")),
-                          "area_toward_km2": _fmt(v.get("area_toward_km2")),
+            frows.append({"outlet_uid": _e(uid), "area_barnes_km2": _fv(v, "area_barnes_km2"),
+                          "area_toward_km2": _fv(v, "area_toward_km2"),
                           "flat_sensitivity_pct": _fmt(v.get("flat_sensitivity_pct")),
                           "flat_moved": "yes" if v.get("flat_moved") else "–",
                           "flat_catch_share_pct": _fmt(v.get("flat_catch_share_pct")),
@@ -317,11 +359,11 @@ def build_report(package_path, title=None, extra=None):
         cols_ = ["outlet_uid", "unc_area_p10", "unc_area_p50", "unc_area_p90", "unc_area_cv",
                  "unc_tc_p10", "unc_tc_p90", "unc_switch_pct", "unc_lost_pct"]
         P.append("<h2>DEM uncertainty at crossings</h2><p class='sub'>"
-                 f"{uj.get('n')} realisations, vertical error {_fmt(uj.get('sigma_m'))} m "
+                 f"{uj.get('n')} realisations, vertical error {U.tlen(uj.get('sigma_m'), '.3g')} "
                  f"({_e(uj.get('preset'))}: {_e(uj.get('sigma_source'))}), correlation length "
-                 f"{_fmt(uj.get('corr_len_m'))} m, seed {uj.get('seed')}. Switching = area moved by "
+                 f"{U.tlen(uj.get('corr_len_m'), '.3g')}, seed {uj.get('seed')}. Switching = area moved by "
                  "more than 25 % from the deterministic run.</p>"
-                 + _table(cols_, [{c: _fmt(r.get(c)) for c in cols_} for r in crs_],
+                 + _table(cols_, [{c: _fv(r, c) for c in cols_} for r in crs_],
                           set(cols_) - {"outlet_uid"}))
         sens = uj.get("corr_len_sensitivity")
         if sens:
@@ -330,7 +372,7 @@ def build_report(package_path, title=None, extra=None):
                 d = {"outlet_uid": _e(u)}
                 for k in ("0.5x", "2x"):
                     v = (sens.get(k) or [{}] * 3)[i]
-                    d[f"area_p50 {k}"] = _fmt(v.get("area_p50"))
+                    d[f"area_p50 {k}"] = _fmt(U.disp(v.get("area_p50"), "km2"))
                     d[f"area_cv {k}"] = _fmt(v.get("area_cv"))
                 rows_.append(d)
             P.append("<h3>Correlation-length sensitivity (three largest crossings)</h3>"
@@ -348,7 +390,7 @@ def build_report(package_path, title=None, extra=None):
         P.append(f"<h2>Land-cover scenario: {_e(sj.get('name'))}</h2><p class='sub'>"
                  f"{_e(sj.get('lc_dataset'))}. Same lookups and soil groups as the baseline, so "
                  "the change comes from land cover only. " + _e(sj.get("erosion") or "") + "</p>"
-                 + _table(cols_, [{c: _fmt(r.get(c)) for c in cols_} for r in cats],
+                 + _table(cols_, [{c: _fv(r, c) for c in cols_} for r in cats],
                           set(cols_) - {"outlet_uid"}))
 
     # check against mapped drainage (F12)
@@ -359,9 +401,9 @@ def build_report(package_path, title=None, extra=None):
         div = gpkg.read_table(package_path, "drainage_divergence", with_geometry=False) \
             if "drainage_divergence" in tables else []
         P.append("<h2>Check against mapped drainage</h2><p class='sub'>DEM streams of at least "
-                 f"{_fmt(mj.get('comparison_threshold_km2'))} km² against "
+                 f"{U.tarea(mj.get('comparison_threshold_km2'), '.3g')} against "
                  f"{_e(mj.get('source'))} ({mj.get('lines')} line(s)), tolerance "
-                 f"{_fmt(mj.get('tolerance_m'))} m. Precision = share of DEM stream length on the "
+                 f"{U.tlen(mj.get('tolerance_m'), '.3g')}. Precision = share of DEM stream length on the "
                  "map; recall = share of mapped length found by the DEM.</p>"
                  + _table(["precision", "recall", "F1"], [{"precision": _fmt(mj.get("precision")),
                                                           "recall": _fmt(mj.get("recall")),
@@ -370,7 +412,7 @@ def build_report(package_path, title=None, extra=None):
         if off:
             P.append("<h3>Crossings away from the mapped waterways</h3>" + _table(
                 ["outlet_uid", "map_river_dist_m", "map_river_name", "map_note"],
-                [{k: _fmt(r.get(k)) for k in ("outlet_uid", "map_river_dist_m", "map_river_name",
+                [{k: _fv(r, k) for k in ("outlet_uid", "map_river_dist_m", "map_river_name",
                                              "map_note")} for r in off], {"map_river_dist_m"}))
         if div:
             div = sorted(div, key=lambda r: -(r.get("area_km2") or 0))[:20]
@@ -378,7 +420,7 @@ def build_report(package_path, title=None, extra=None):
                      "areas first (layer drainage_divergence). A large area here can move between "
                      "crossings: verify on site.</p>" + _table(
                          ["area_km2", "length_m", "cells", "rejoins"],
-                         [{k: _fmt(r.get(k)) for k in ("area_km2", "length_m", "cells", "rejoins")}
+                         [{k: _fv(r, k) for k in ("area_km2", "length_m", "cells", "rejoins")}
                           for r in div], {"area_km2", "length_m", "cells"}))
 
     # time of concentration (F10)
@@ -391,7 +433,7 @@ def build_report(package_path, title=None, extra=None):
         hdr = ["outlet_uid", "area_km2"] + [k for k, _ in meth]
         body = []
         for r in trows:
-            d = {"outlet_uid": _e(r["outlet_uid"]), "area_km2": _fmt(r.get("area_km2"))}
+            d = {"outlet_uid": _e(r["outlet_uid"]), "area_km2": _fv(r, "area_km2")}
             for k, _ in meth:
                 fl = r.get(k.replace("_min", "_flag")) or ""
                 d[k] = _fmt(r.get(k)) + (" <span class='flag'>*</span>" if fl.startswith("outside") else "")
@@ -404,7 +446,7 @@ def build_report(package_path, title=None, extra=None):
                  + ". Sheet n and Kerby N: "
                  + ("PROXY lookups from land cover" if str(tj.get("sheet_n_lookup", "")).startswith("PROXY")
                     else "user lookups") + ".</p>" + _table(hdr, body, {"area_km2"} | {k for k, _ in meth})
-                 + "<p class='sub'>Full table: <code>tables/time_of_concentration.csv</code>.</p>")
+                 + "<p class='sub'>Full table: <code>tables/time_of_concentration" + ("_us" if U.is_us() else "") + ".csv</code>.</p>")
 
     # channel sections of low quality (F5)
     if "crossings" in tables:
@@ -415,7 +457,7 @@ def build_report(package_path, title=None, extra=None):
                      "cross-section downstream of these crossings is below the grid resolution "
                      "or has no clear bank; use survey for the tailwater and waterway.</p>"
                      + _table(["outlet_uid", "xs_bankfull_w_m", "xs_w_1p0_m", "xs_note"],
-                              [{k: _fmt(r.get(k)) for k in ("outlet_uid", "xs_bankfull_w_m",
+                              [{k: _fv(r, k) for k in ("outlet_uid", "xs_bankfull_w_m",
                                                            "xs_w_1p0_m", "xs_note")} for r in xs],
                               {"xs_bankfull_w_m", "xs_w_1p0_m"}))
 
@@ -425,14 +467,14 @@ def build_report(package_path, title=None, extra=None):
         P.append("<h2>Drainage coverage along the road</h2>")
         if cov:
             P.append(_table(["issue", "chainage_m", "chainage_to_m", "area_km2", "uid", "note"],
-                            [{k: _fmt(r.get(k)) for k in ("issue", "chainage_m", "chainage_to_m",
+                            [{k: _fv(r, k) for k in ("issue", "chainage_m", "chainage_to_m",
                                                          "area_km2", "uid", "note")} for r in cov],
                             {"chainage_m", "chainage_to_m", "area_km2"}))
         else:
             P.append("<p>No missing crossings, sags or flat stretches found.</p>")
 
     # provenance
-    prov = [{"k": f"<span>{_e(lbl)}</span>", "v": _e(md.get(key))}
+    prov = [{"k": f"<span>{_e(_lbl(lbl))}</span>", "v": _e(_md(md, key))}
             for key, lbl in PROVENANCE if _has(md.get(key))]
     ro, rf, er = _json(md, "runoff_json"), _json(md, "rainfall_json"), _json(md, "erosion_json")
     if ro:

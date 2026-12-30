@@ -1,18 +1,30 @@
 # Using the plugin for South Carolina roadway drainage
 
-Working notes for the SC / US customary fork (1.3.0-sc.1). Read `SC_REVIEW.md` first for what is
+Working notes for the SC / US customary fork (1.3.0-sc.2). Read `SC_REVIEW.md` first for what is
 verified and what is not. Assumed area: Lowcountry (Beaufort / Jasper). Criteria marked UNVERIFIED
 there need a check against the agency document.
 
 ## 0. Install
 
-1. Do not install this next to the official QEHT plugin. Both register the Processing provider
-   `qeht`. Uninstall one before installing the other.
-2. Build a zip whose top folder is `qeht`:
-   `git archive --format=zip --prefix=qeht/ -o qeht_sc.zip HEAD`
-3. QGIS: Plugins > Manage and Install Plugins > Install from ZIP.
+You do not need the original QEHT plugin. Do not install it next to this one: both register the
+Processing provider `qeht`.
 
-The tools appear under Plugins > QEHT Engineering Hydrology and in the Processing Toolbox.
+1. On GitHub, open the repository, then Code > Download ZIP. The file is named
+   `Roadway-Drainage-Plugin-main.zip`.
+2. Unzip it. Rename the folder inside from `Roadway-Drainage-Plugin-main` to `qeht`. The folder
+   name must be exactly `qeht`.
+3. Zip the `qeht` folder again (right-click > Compress to ZIP file), so that the zip holds one
+   top folder named `qeht`.
+4. QGIS: Plugins > Manage and Install Plugins > Install from ZIP. Pick the zip, then Install
+   Plugin.
+5. The tools appear under Plugins > QEHT Engineering Hydrology and in the Processing Toolbox
+   under QEHT. Requires QGIS 3.22 or later. NumPy and GDAL come with QGIS.
+
+With git instead of steps 1 to 3: `git archive --format=zip --prefix=qeht/ -o qeht_sc.zip HEAD`.
+
+Units: every input and report is US customary by default. To get the upstream metric dialogs and
+reports back, set the environment variable `QEHT_UNITS` to `si` (QGIS: Settings > Options >
+System > Environment, add `QEHT_UNITS` = `si`, restart QGIS).
 
 ## 1. Data to collect
 
@@ -33,10 +45,10 @@ Vertical datum: NAVD88 in, NAVD88 out. The plugin does not change the datum.
 Processing Toolbox > QEHT > Prepare DEM for hydrology.
 
 1. DEM raster(s): all tiles of one product.
-2. Clip to polygons or extent: the project corridor. Keep the 2,000 m (6,562 ft) buffer unless the
+2. Clip to polygons or extent: the project corridor. Keep the 6,560 ft buffer unless the
    contributing area is known to be larger.
 3. Target CRS: "South Carolina: NAD83(2011) / UTM zone 17N (EPSG:6346)".
-4. Cell size: blank (native). A 5 ft DEM becomes 1.5 m.
+4. Cell size (ft): blank (native). A 5 ft DEM stays at 5 ft cells (stored as 1.524 m).
 5. Elevation unit of the input DEM: Metres for 3DEP. International feet or US survey feet for
    county DEMs, as the metadata says. Leave Auto only if the file states its unit; Auto refuses a
    feet CRS with no stated unit.
@@ -47,7 +59,7 @@ Check the log line "Input elevation unit". If any routing tool reports "not metr
 skipped this step.
 
 Memory: there is no tiling. Each tool prints a memory estimate before it runs. If it is close to
-free RAM, clip tighter or resample to 3 m.
+free RAM, clip tighter or resample to 10 ft.
 
 ## 3. Run the pipeline
 
@@ -57,18 +69,18 @@ Plugins > QEHT Engineering Hydrology > Run hydrology pipeline.
 |---|---|
 | DEM | The prepared DEM |
 | Road alignment | The centerline |
-| Start chainage (m) | Start station in metres (station in ft x 0.3048). Output stationing is in feet. |
+| Start station (ft) | Start station in feet (10+00 is 1000). |
 | Run | "Stop after crossing candidates" on the first pass |
-| Stream threshold in acres | 10 to 25 to start (judgement). Leave the km² box at its default; the acres box wins. |
+| Stream threshold (acres) | 10 to 25 to start (judgement). Default 25. |
 | Flat resolution | Barnes 2014 |
 | Burn crossings through embankments | On. Lidar sees the embankment, not the pipe. |
 | Land cover | NLCD raster |
 | Soil polygons + HSG field | SSURGO with `hydgrp` |
 | Hydrologic condition | Per site |
 | Antecedent moisture | II, or III where the Southern Lowcountry manual governs (verify) |
-| P2 in inches | NOAA Atlas 14 value. Leave the mm box blank. |
+| 2-yr 24-h rainfall P2 (in) | NOAA Atlas 14 value. |
 | Mapped waterways | NHD / 3DHP lines, if available |
-| DEM uncertainty | Custom sigma 0.10 m for QL2 lidar, or the value in the lidar report |
+| DEM uncertainty | Custom sigma 0.33 ft (10 cm) for QL2 lidar, or the value in the lidar report |
 | US customary tables and workbook | On (default) |
 
 First pass: edit `layers/crossing_candidates.gpkg`. Accept, reject, move or add candidates and set
@@ -79,8 +91,10 @@ First pass: edit `layers/crossing_candidates.gpkg`. Accept, reject, move or add 
 
 If you run "Build design hydrology package" directly (Processing Toolbox), set:
 
-1. Sheet-flow cap: 30.48 (100 ft) instead of 100.
+1. Sheet-flow cap: 100 ft is now the default. Confirm it.
 2. Channel Manning n: per site instead of 0.035.
+3. Wetlands are CN 98 (project decision). To use another value, give a CN lookup CSV with rows
+   for classes 90 and 95.
 
 ## 5. Read the results
 
@@ -90,16 +104,16 @@ If you run "Build design hydrology package" directly (Processing Toolbox), set:
 | `tables/time_of_concentration_us.csv` | minutes, ft, ac | Tc comparison |
 | `exports/design_hydrology.xlsx` | US customary, with a Units sheet | Same tables, formatted |
 | `tables/*.csv` without `_us`, `package/design_hydrology.gpkg` | SI | Record of the run |
-| `report/run_report.html`, `report/crossing_sheets.html`, KMZ | SI (not converted yet) | Review |
-| `tables/review_register.csv` | SI text | Work the high findings first |
+| `report/run_report.html`, `report/crossing_sheets.html`, KMZ | US customary. Stationing in 100-ft stations. KMZ station posts every 1,000 ft. | Review |
+| `tables/review_register.csv` | Finding text in US units; column names are SI | Work the high findings first |
 
 Columns to use downstream:
 
 1. `area_ac` for Rational and NRCS methods. `area_mi2` for the USGS regression equations
    (SIR 2023-5006 rural; SIR 2014-5030 urban and small rural).
 2. `lfp_length_ft`, `lfp_slope_1085`, and the overland / channel split for a hand Tc.
-3. `cn_ii`, `cn_export` with `cn_coverage_pct`. If coverage is well under 100 %, wetlands or water
-   are missing from the composite: fix the lookup before using the CN.
+3. `cn_ii`, `cn_export` with `cn_coverage_pct`. Wetlands count as CN 98. If coverage is well
+   under 100 %, a class is missing from the composite: fix the lookup before using the CN.
 4. `tc_tr55_min` and `tc_scs_lag_min`. Expect Kirpich to be flagged outside its slope range.
    Apply the agency minimum Tc yourself.
 5. `station` for the crossing location along the alignment.
@@ -119,7 +133,9 @@ HY-8, PCSWMM, HEC-RAS or by hand.
 
 ## 7. Known gaps
 
-See `SC_REVIEW.md` section 6. Most dialog inputs and the HTML / KMZ outputs are still metric.
+See `SC_REVIEW.md` section 6. In short: the calculation, the rasters, the GeoPackage and the CSVs
+without `_us` stay in metres. Raster inputs (P2, R, K) are read in their metric units. The help
+panels and the bundled user guide still describe metric inputs.
 
-Quick conversions for the metric dialogs: 1 ft = 0.3048 m, 100 ft = 30.48 m, 1 ac = 0.004047 km²,
-1 mi² = 2.59 km², 1 in = 25.4 mm.
+Conversions for those cases: 1 ft = 0.3048 m, 1 ac = 0.004047 km², 1 mi² = 2.59 km²,
+1 in = 25.4 mm.

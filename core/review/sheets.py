@@ -19,7 +19,8 @@ import math
 import zlib
 
 from ..interop import gpkg
-from ..report.run_report import CSS, _e, _fmt, _has, _lines, _table
+from .. import units_us as U
+from ..report.run_report import CSS, _e, _fmt, _fv, _has, _lbl, _lines, _table
 from .register import SEVERITY_ORDER
 from .sensitivity import CHANNEL_SEARCH_M, SIZE_RATIO
 
@@ -137,10 +138,7 @@ def crossing_svg(uid, layers, dep_rows=(), width=520, height=420):
     out.append(f'<g transform="translate({width - 26},{30})"><path d="M0,-16 L6,5 L0,1 L-6,5 Z" '
                'fill="#1f2a44"/><text x="0" y="18" font-size="10" text-anchor="middle" '
                'fill="#1f2a44">N</text></g>')
-    target = (x1 - x0) / 4
-    mag = 10 ** math.floor(math.log10(target))
-    bar = max(m * mag for m in (1, 2, 5) if m * mag <= target)
-    lab = f"{bar / 1000:g} km" if bar >= 1000 else f"{bar:g} m"
+    bar, lab = U.scale_bar((x1 - x0) / 4)
     out.append(f'<g transform="translate({pad},{height - 12})"><rect width="{bar * s:.1f}" '
                'height="4" fill="#1f2a44"/>'
                f'<text x="{bar * s + 6:.1f}" y="5" font-size="10" fill="#1f2a44">{lab}</text></g>')
@@ -182,12 +180,12 @@ def build_sheets(package_path, register=(), extra=None, depressions=(), title=No
     for c in xs:
         uid = c.get("outlet_uid")
         k, fp = catch.get(uid, {}), fps.get(uid, {})
-        head = (f"<h1>{_e(uid)}</h1><p class='sub'>{_e(title)} · chainage "
-                f"{_fmt(c.get('chainage_m'))} m · {'proposed by QEHT' if c.get('status') == 'proposed' else 'input crossing'} · QEHT "
+        head = (f"<h1>{_e(uid)}</h1><p class='sub'>{_e(title)} · {'station' if U.is_us() else 'chainage'} "
+                f"{(U.station(c.get('chainage_m')) or '–') if U.is_us() else _fmt(c.get('chainage_m')) + ' m'} · {'proposed by QEHT' if c.get('status') == 'proposed' else 'input crossing'} · QEHT "
                 f"{_e(md.get('qeht_version'))} · run {_e(md.get('run_utc'))} · generated {gen}</p>")
         loc = [("Crossing ID", _e(c.get("crossing_id"))),
                ("Outlet x, y", f"{_fmt(c.get('outlet_x'))}, {_fmt(c.get('outlet_y'))}"),
-               ("Snapped from input (m)", _fmt(c.get("snap_dist_m"))),
+               (_lbl("Snapped from input (m)"), _fv(c, "snap_dist_m")),
                ("Stream order at outlet", _fmt(c.get("stream_order"))),
                ("Structure on site", _e((c.get("structure_on_site") or "") +
                                         (f" ({c['structure_ref']})" if c.get("structure_ref") else ""))
@@ -196,8 +194,7 @@ def build_sheets(package_path, register=(), extra=None, depressions=(), title=No
         if c.get("status") == "proposed":
             loc.append(("Proposed because", _e(c.get("proposed_reason"))))
         src = {"catch": k, "fp": fp, "x": c}
-        key = [(lbl, _fmt(src[w].get(f)) if not isinstance(src[w].get(f), str)
-                else _e(src[w].get(f)))
+        key = [(_lbl(lbl), _fv(src[w], f))
                for f, lbl, w in KEY_FIELDS if _has(src[w].get(f))]
         if k.get("truncated"):
             key.insert(0, ("Catchment", "<span class='flag'>truncated by DEM edge / NoData</span>"))
@@ -212,9 +209,9 @@ def build_sheets(package_path, register=(), extra=None, depressions=(), title=No
         checks = []
         v = flat.get(uid)
         if v:
-            checks.append(("Area, Barnes / toward-lower (km²), largest within one cell of the outlet, "
+            checks.append((_lbl("Area, Barnes / toward-lower (km²)") + ", largest within one cell of the outlet, "
                            "so it can differ slightly from the catchment area above",
-                           f"{_fmt(v.get('area_barnes_km2'))} / {_fmt(v.get('area_toward_km2'))}"))
+                           f"{_fv(v, 'area_barnes_km2')} / {_fv(v, 'area_toward_km2')}"))
             checks.append(("Flat-method change (%)", _fmt(v.get("flat_sensitivity_pct"))
                            + (" <span class='flag'>check</span>" if v.get("flat_sensitive") else "")))
             if v.get("flat_moved"):
@@ -225,16 +222,16 @@ def build_sheets(package_path, register=(), extra=None, depressions=(), title=No
                 checks.append(("Share of catchment on resolved flats (%)",
                                _fmt(v.get("flat_catch_share_pct"))))
         if _has(c.get("unc_area_p50")):
-            checks.append(("Area under DEM error P10 / P50 / P90 (km²)",
-                           f"{_fmt(c.get('unc_area_p10'))} / {_fmt(c.get('unc_area_p50'))} / "
-                           f"{_fmt(c.get('unc_area_p90'))}"))
+            checks.append((_lbl("Area under DEM error P10 / P50 / P90 (km²)"),
+                           f"{_fv(c, 'unc_area_p10')} / {_fv(c, 'unc_area_p50')} / "
+                           f"{_fv(c, 'unc_area_p90')}"))
             checks.append(("Tc under DEM error P10 / P90 (min)",
                            f"{_fmt(c.get('unc_tc_p10'))} / {_fmt(c.get('unc_tc_p90'))}"))
             checks.append(("Realisations switching / losing stream (%)",
                            f"{_fmt(c.get('unc_switch_pct'))} / {_fmt(c.get('unc_lost_pct'))}"))
         if c.get("map_agrees") is not None and c.get("map_agrees") != "":
             checks.append(("On mapped drainage", "yes" if c.get("map_agrees") else
-                           f"<span class='flag'>no</span> ({_fmt(c.get('map_river_dist_m'))} m)"))
+                           f"<span class='flag'>no</span> ({U.tlen(c.get('map_river_dist_m'), ',.0f')})"))
         srows = sens.get(uid) or []
         if any(r.get("size_change") is not None for r in srows):
             n_s = sum(1 for r in srows if r.get("size_change"))
@@ -254,7 +251,7 @@ def build_sheets(package_path, register=(), extra=None, depressions=(), title=No
             if any(r.get("channel_dist_m") is not None for r in srows):
                 cols += ["channel_dist_m", "channel_area_km2"]
                 note += (f" Channel: where the outlet moved or was lost, the stream within "
-                         f"{CHANNEL_SEARCH_M:g} m of the run's outlet whose area is closest to it.")
+                         f"{U.tlen(CHANNEL_SEARCH_M, 'g')} of the run's outlet whose area is closest to it.")
             yes_no = {"outlet_moved", "size_change"}
 
             def cell(r, col):
@@ -263,7 +260,7 @@ def build_sheets(package_path, register=(), extra=None, depressions=(), title=No
                     return "lost"
                 if col in yes_no:
                     return "yes" if v else "–"
-                return _e(v) if isinstance(v, str) else _fmt(v)
+                return _fv(r, col)
             P.append(f"<h3>Sensitivity</h3><p class='sub'>{note}</p>"
                      + _table(cols, [{col: cell(r, col) for col in cols} for r in srows],
                               {"area_km2", "d_area_pct", "lfp_length_m", "d_lfp_pct",

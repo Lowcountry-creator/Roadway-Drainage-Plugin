@@ -35,6 +35,7 @@ resolution; use survey where available.
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as U
 import json
 import math
 
@@ -168,7 +169,7 @@ def section_at_outlet(direction, valid, raw, geotransform, r, c, dist_m=30.0, ha
     path, reached, cut = section_location(direction, valid, r, c, dist_m, cw, ch)
     out["xs_dist_m"] = float(reached)
     if cut and reached < dist_m - 1e-9:
-        notes.append(f"walk stopped after {reached:.0f} m of {dist_m:g} m (grid edge, NoData "
+        notes.append(f"walk stopped after {U.tlen(reached, '.0f')} of {U.tlen(dist_m, 'g')} (grid edge, NoData "
                      "or no receiver)")
     sr, sc = path[-1][0], path[-1][1]
     up = [(a, b) for a, b, _ in path[:-1]][-2:]
@@ -217,7 +218,7 @@ def section_at_outlet(direction, valid, raw, geotransform, r, c, dist_m=30.0, ha
         for t, end in ((tl, a), (tr, b)):
             if t:
                 if abs(end) >= s[-1] - 1e-9:
-                    notes.append(f"{what} reaches the transect end (+/-{half_m:g} m; lower bound)")
+                    notes.append(f"{what} reaches the transect end (+/-{U.tlen(half_m, 'g')}; lower bound)")
                 else:
                     truncated = True
                     notes.append(f"{what} stops at NoData or the grid edge (lower bound)")
@@ -229,7 +230,7 @@ def section_at_outlet(direction, valid, raw, geotransform, r, c, dist_m=30.0, ha
         out["xs_bankfull_d_m"] = d
         out["xs_bankfull_w_m"] = width(z_bed + d, "bank-full width")
     for dz in dzs:
-        out[f"xs_w_{_key(dz)}_m"] = width(z_bed + dz, f"width at bed + {dz:g} m")
+        out[f"xs_w_{_key(dz)}_m"] = width(z_bed + dz, f"width at bed + {U.tlen(dz, 'g')}")
     out["xs_side_slope_l"] = _side_slope(s, z, i0, -1, float(z[il]) if il is not None
                                          else z_bed + 1.0, z_bed)
     out["xs_side_slope_r"] = _side_slope(s, z, i0, +1, float(z[ir]) if ir is not None
@@ -241,7 +242,7 @@ def section_at_outlet(direction, valid, raw, geotransform, r, c, dist_m=30.0, ha
         notes.append("no bank found on either side (no break of slope)")
     elif out["xs_bankfull_w_m"] is not None and out["xs_bankfull_w_m"] < 3.0 * cell:
         q = "low"
-        notes.append(f"bank-full width {out['xs_bankfull_w_m']:.1f} m is under 3 cells "
+        notes.append(f"bank-full width {U.tlen(out['xs_bankfull_w_m'], '.1f')} is under 3 cells "
                      "(sub-grid channel)")
     else:
         if il is None or ir is None:

@@ -37,6 +37,7 @@ Flat stretches (A3)
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as U
 import math
 
 import numpy as np
@@ -457,7 +458,7 @@ def run_coverage(direction, valid, accumulation, elevation, filled, geotransform
             coverage.append(((a["outlet_x"], a["outlet_y"]), {
                 "issue": "small_area", "chainage_m": a.get("chainage_m"), "chainage_to_m": None,
                 "area_km2": ar, "uid": a["outlet_uid"], "nearest_uid": None, "nearest_m": None,
-                "note": f"contributing area {ar:.4f} km2 below {small_area_km2:g} km2 - "
+                "note": f"contributing area {U.tarea(ar, '.4f', 'km2')} below {U.tarea(small_area_km2, 'g', 'km2')} - "
                         "redundant or misplaced? (review only)"}))
 
     # A3 sags (walled routing) and flat stretches
@@ -586,17 +587,17 @@ def run_coverage(direction, valid, accumulation, elevation, filled, geotransform
             "issue": "missing_crossing", "chainage_m": m["chainage_m"], "chainage_to_m": None,
             "area_km2": m["area_km2"], "uid": uid, "nearest_uid": m["nearest_uid"],
             "nearest_m": m["nearest_m"],
-            "note": f"stream of {m['area_km2']:.3g} km2 crosses the road with no crossing within "
-                    f"{search_m:g} m" + (f" - proposed {uid}" if uid else "")}))
+            "note": f"stream of {U.tarea(m['area_km2'], '.3g', 'km2')} crosses the road with no crossing within "
+                    f"{U.tlen(search_m, 'g')}" + (f" - proposed {uid}" if uid else "")}))
     for s in sags:
         coverage.append(((s["x"], s["y"]), {
             "issue": "sag_point", "chainage_m": s["chainage_m"], "chainage_to_m": None,
             "area_km2": s.get("sag_area_km2"), "uid": s.get("uid"),
             "nearest_uid": _nearest(s["chainage_m"], existing)[0],
             "nearest_m": _nearest(s["chainage_m"], existing)[1],
-            "note": (f"low point {s['sag_depth_m']:.2f} m deep; water ponds against the embankment "
-                     f"({s['side']} side, {s['sag_area_km2']:.3g} km2)" if s.get("sag_area_km2") else
-                     f"low point {s['sag_depth_m']:.2f} m deep in the road profile; no water ponds "
+            "note": (f"low point {U.tlen(s['sag_depth_m'], '.2f')} deep; water ponds against the embankment "
+                     f"({s['side']} side, {U.tarea(s['sag_area_km2'], '.3g', 'km2')})" if s.get("sag_area_km2") else
+                     f"low point {U.tlen(s['sag_depth_m'], '.2f')} deep in the road profile; no water ponds "
                      "against the embankment here (the ground drains past) - check the road "
                      "long section")
                     + (f" - proposed {s['uid']}" if s.get("uid") else "")}))
@@ -605,7 +606,7 @@ def run_coverage(direction, valid, accumulation, elevation, filled, geotransform
         coverage.append((mid, {
             "issue": "flat_stretch", "chainage_m": f["chainage_m"], "chainage_to_m": f["chainage_to_m"],
             "area_km2": None, "uid": None, "nearest_uid": None, "nearest_m": None,
-            "note": f"{f['length_m']:.0f} m flat (long {f['slope_long_pct']:.2f} %, cross-fall "
+            "note": f"{U.tlen(f['length_m'], '.0f')} flat (long {f['slope_long_pct']:.2f} %, cross-fall "
                     f"{f['crossfall_pct']:.2f} %), {f['n_crossings_within']} crossing(s) within: "
                     "relief culverts for sheet flow may be needed (not placed or sized by QEHT)"}))
     coverage.sort(key=lambda t: (t[1]["chainage_m"] is None, t[1]["chainage_m"] or 0))

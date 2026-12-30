@@ -20,6 +20,7 @@ with matplotlib when it is installed and left out otherwise.
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as U
 import datetime
 import html
 import io
@@ -61,9 +62,37 @@ def _has(v):
     return v is not None and v != "" and not (isinstance(v, float) and not math.isfinite(v))
 
 
+_US_ND = {"ac": 2, "mi": 3, "in/yr": 1, "tons/ac/yr": 2, "yd3/yr": 0, "mi/mi2": 3}
+
+
+def cv(v, unit):
+    """A number in the display unit (unchanged in SI mode, None stays None)."""
+    key = "km2" if unit == "km²" else unit
+    return U.disp(v, key) if _has(v) else v
+
+
+def un(unit):
+    """The display unit label for an SI unit label."""
+    if not U.is_us():
+        return unit
+    return {"m/m": "ft/ft", "km²": "ac", "m³/yr": "yd³/yr", "km/km²": "mi/mi²"}.get(
+        unit, U.disp_unit(unit))
+
+
+def _ch():
+    return "Sta" if U.is_us() else "Ch"
+
+
 def fmt(v, nd=3, unit=""):
     if not _has(v):
         return None
+    if unit and U.is_us() and isinstance(v, (int, float, np.integer, np.floating)) \
+            and not isinstance(v, bool):
+        key = {"km²": "km2", "m³/yr": "m3/yr", "km/km²": "km/km2"}.get(unit, unit)
+        if key in U.BY_UNIT:
+            v = float(v) * U.BY_UNIT[key][1]
+            nd = _US_ND.get(U.BY_UNIT[key][0], nd)
+        unit = un(unit)
     if isinstance(v, (int, np.integer)) and not isinstance(v, bool):
         s = f"{v:,d}"
     elif isinstance(v, (float, np.floating)):
@@ -78,6 +107,8 @@ def fmt(v, nd=3, unit=""):
 def chainage(ch):
     if not _has(ch):
         return None
+    if U.is_us():
+        return U.station(ch)
     km = int(ch // 1000)
     return f"{km}+{ch - 1000 * km:06.2f}"
 
@@ -309,7 +340,7 @@ def crossing_card(c, ca, fp, md):
                    {"high": C["ok"], "medium": C["warn"], "low": C["bad"]}[c["xs_quality"]])
     if c.get("map_agrees") is not None:
         b += badge("On the mapped waterway" if c["map_agrees"] == 1 else
-                   f"{fmt(c.get('map_river_dist_m'), 0)} m from the mapped waterway",
+                   f"{fmt(c.get('map_river_dist_m'), 0, 'm')} from the mapped waterway",
                    C["ok"] if c["map_agrees"] == 1 else C["warn"])
     if c.get("ero_impact"):
         b += badge(f"Erosion impact: {c['ero_impact']}", C["grey"])
@@ -317,7 +348,7 @@ def crossing_card(c, ca, fp, md):
         b += badge(c["ero_dep_flag"], C["grey"])
     epsg = md.get("crs_epsg") or ""
     loc = rows_table([
-        ("Chainage", chainage(c.get("chainage_m"))),
+        ("Station" if U.is_us() else "Chainage", chainage(c.get("chainage_m"))),
         (f"Easting / Northing (EPSG:{epsg})",
          f"{c['outlet_x']:,.2f} / {c['outlet_y']:,.2f}" if _has(c.get("outlet_x")) else None),
         ("Snapped by", fmt(c.get("snap_dist_m"), 1, "m")),
@@ -333,11 +364,12 @@ def crossing_card(c, ca, fp, md):
         ("Area", fmt(ca.get("area_km2"), 4, "km²")),
         ("Mean slope (Horn)", fmt(ca.get("catch_slope_horn"), 4, "m/m")),
         ("Elevation max / min / mean",
-         " / ".join(f"{ca[k]:,.0f}" for k in ("elev_max_m", "elev_min_m", "elev_mean_m")) + " m"
+         " / ".join(f"{cv(ca[k], 'm'):,.0f}" for k in ("elev_max_m", "elev_min_m", "elev_mean_m"))
+         + " " + un("m")
          if all(_has(ca.get(k)) for k in ("elev_max_m", "elev_min_m", "elev_mean_m")) else None),
         ("Relief", fmt(ca.get("relief_m"), 1, "m")),
-        ("Area P10 / P50 / P90 under DEM error", " / ".join(fmt(c.get(k), 3) or "–" for k in (
-            "unc_area_p10", "unc_area_p50", "unc_area_p90")) + " km²"
+        ("Area P10 / P50 / P90 under DEM error", " / ".join(fmt(cv(c.get(k), "km²"), 3) or "–" for k in (
+            "unc_area_p10", "unc_area_p50", "unc_area_p90")) + " " + un("km²")
          if _has(c.get("unc_area_p50")) else None),
         ("Catchment switching under DEM error", fmt(c.get("unc_switch_pct"), 0, "% of realisations")
          if _has(c.get("unc_switch_pct")) and c["unc_switch_pct"] > 0 else None),
@@ -350,14 +382,14 @@ def crossing_card(c, ca, fp, md):
          if ca.get("rain_zone") else None),
         ("Mean annual rainfall", fmt(ca.get("map_mm"), 0, "mm/yr"))])
     lfp = rows_table([
-        ("Longest flow path", f"{fmt(fp.get('lfp_length_m') / 1000.0, 3)} km"
+        ("Longest flow path", f"{fmt(fp.get('lfp_length_m') / 1000.0, 3, 'km')}"
          if _has(fp.get("lfp_length_m")) else None),
         ("Drop", fmt(fp.get("lfp_drop_m"), 1, "m")),
         ("Slope 10-85 / drop-length", f"{fmt(fp.get('lfp_slope_1085'), 4)} / "
-         f"{fmt(fp.get('lfp_slope'), 4)} m/m" if _has(fp.get("lfp_slope_1085")) else None),
-        ("Overland / channel length", f"{fmt(fp.get('lfp_overland_m'), 0)} / "
-         f"{fmt(fp.get('lfp_channel_m'), 0)} m" if _has(fp.get("lfp_overland_m")) else None),
-        ("Channel slope up / down", f"{fmt(c.get('ch_slope_us'), 4)} / {fmt(c.get('ch_slope_ds'), 4)} m/m"
+         f"{fmt(fp.get('lfp_slope'), 4)} {un('m/m')}" if _has(fp.get("lfp_slope_1085")) else None),
+        ("Overland / channel length", f"{fmt(cv(fp.get('lfp_overland_m'), 'm'), 0)} / "
+         f"{fmt(cv(fp.get('lfp_channel_m'), 'm'), 0)} {un('m')}" if _has(fp.get("lfp_overland_m")) else None),
+        ("Channel slope up / down", f"{fmt(c.get('ch_slope_us'), 4)} / {fmt(c.get('ch_slope_ds'), 4)} {un('m/m')}"
          if _has(c.get("ch_slope_us")) else None)])
     tc_rows = []
     for k, name in TC_METHODS:
@@ -372,12 +404,14 @@ def crossing_card(c, ca, fp, md):
                    + (f" Not computed: {c['tc_note']}." if c.get("tc_note") else ""))
     xs = rows_table([
         ("Bed level", fmt(c.get("xs_bed_m"), 2, "m")),
-        ("Bank-full width / depth", f"{fmt(c.get('xs_bankfull_w_m'), 1)} m / "
-         f"{fmt(c.get('xs_bankfull_d_m'), 2)} m" if _has(c.get("xs_bankfull_w_m")) else None),
-        ("Width at bed + 0.5 / 1 / 2 m", " / ".join(fmt(c.get(k), 1) or "–" for k in
-                                                    ("xs_w_0p5_m", "xs_w_1p0_m", "xs_w_2p0_m")) + " m"
+        ("Bank-full width / depth", f"{fmt(c.get('xs_bankfull_w_m'), 1, 'm')} / "
+         f"{fmt(c.get('xs_bankfull_d_m'), 2, 'm')}" if _has(c.get("xs_bankfull_w_m")) else None),
+        ("Width at bed + 1.6 / 3.3 / 6.6 ft" if U.is_us() else "Width at bed + 0.5 / 1 / 2 m",
+         " / ".join(fmt(cv(c.get(k), "m"), 1) or "–" for k in
+                    ("xs_w_0p5_m", "xs_w_1p0_m", "xs_w_2p0_m")) + " " + un("m")
          if _has(c.get("xs_w_1p0_m")) else None),
-        ("Floodplain width along the road (bed + 1 m)", fmt(c.get("fp_w_1p0_m"), 0, "m"))]) \
+        ("Floodplain width along the road (bed + 3.3 ft)" if U.is_us() else
+         "Floodplain width along the road (bed + 1 m)", fmt(c.get("fp_w_1p0_m"), 0, "m"))]) \
         + note(c.get("xs_note"))
     ero = rows_table([
         ("Impact score", fmt(c.get("ero_composite"), 2)),
@@ -387,8 +421,8 @@ def crossing_card(c, ca, fp, md):
     body = (section("Location", loc) + section("Contributing catchment", cat)
             + section("Flow path and channel slopes", lfp) + section("Time of concentration", tc)
             + section("Channel downstream (indicative)", xs) + section("Erosion", ero))
-    sub = " · ".join(v for v in (f"Ch {chainage(c.get('chainage_m'))}" if _has(c.get("chainage_m")) else "",
-                                  f"{fmt(ca.get('area_km2'), 3)} km²" if _has(ca.get("area_km2")) else "")
+    sub = " · ".join(v for v in (f"{_ch()} {chainage(c.get('chainage_m'))}" if _has(c.get("chainage_m")) else "",
+                                  f"{fmt(ca.get('area_km2'), 3, 'km²')}" if _has(ca.get("area_km2")) else "")
                      if v)
     return card(col, f"Crossing {c['outlet_uid']}", sub, b, body,
                 foot=f"QEHT {md.get('qeht_version', '')} · terrain values from the DEM; check "
@@ -399,9 +433,9 @@ def run_card(md, n_ex, n_prop, title):
     rows = [("Crossings", f"{n_ex} input" + (f" + {n_prop} proposed by QEHT" if n_prop else "")),
             ("DEM", md.get("dem_source")), ("Preparation", md.get("dem_prep") or None),
             ("CRS", f"EPSG:{md.get('crs_epsg')} {md.get('crs_name') or ''}".strip()),
-            ("Cell size", f"{md.get('cell_size_m')} m"), ("Flat method", md.get("flat_method")),
+            ("Cell size", f"{U.convert_numbers(md.get('cell_size_m'), 'm')} {un('m')}"), ("Flat method", md.get("flat_method")),
             ("Conditioning", md.get("conditioning")),
-            ("Stream threshold", f"{md.get('stream_threshold_km2')} km²"),
+            ("Stream threshold", f"{U.convert_numbers(md.get('stream_threshold_km2'), 'km2')} {un('km²')}"),
             ("Catchments", md.get("catchment_mode")), ("QEHT", md.get("qeht_version")),
             ("Run (UTC)", md.get("run_utc"))]
     try:
@@ -468,8 +502,8 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
                                                     t[0].get("chainage_m") or 0, t[0]["outlet_uid"])):
         a, f = ca.get(r["outlet_uid"], {}), fp.get(r["outlet_uid"], {})
         snip = " · ".join(v for v in (
-            f"Ch {chainage(r.get('chainage_m'))}" if _has(r.get("chainage_m")) else "",
-            f"{fmt(a.get('area_km2'), 3)} km²" if _has(a.get("area_km2")) else "",
+            f"{_ch()} {chainage(r.get('chainage_m'))}" if _has(r.get("chainage_m")) else "",
+            f"{fmt(a.get('area_km2'), 3, 'km²')}" if _has(a.get("area_km2")) else "",
             f"Tc Kirpich {fmt(r.get('tc_kirpich_min'), 0)} min" if _has(r.get("tc_kirpich_min")) else "")
             if v)
         items.append(placemark(r["outlet_uid"], "x_proposed" if r.get("status") == "proposed"
@@ -509,14 +543,15 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
             continue
         desc = card(C["lfp"], f"Longest flow path {uid}", f"Outlet at crossing {uid}", "", rows_table([
             ("Length", fmt((f.get("lfp_length_m") or 0) / 1000.0, 3, "km")),
-            ("Elevation max / min", f"{fmt(f.get('lfp_elev_max_m'), 1)} / {fmt(f.get('lfp_elev_min_m'), 1)} m"),
+            ("Elevation max / min", f"{fmt(cv(f.get('lfp_elev_max_m'), 'm'), 1)} / {fmt(cv(f.get('lfp_elev_min_m'), 'm'), 1)} {un('m')}"),
             ("Drop", fmt(f.get("lfp_drop_m"), 1, "m")),
             ("Slope (drop / length)", fmt(f.get("lfp_slope"), 4, "m/m")),
             ("Slope 10-85", fmt(f.get("lfp_slope_1085"), 4, "m/m")),
-            ("Overland / sheet / shallow", " / ".join(fmt(f.get(k), 0) or "–" for k in
-                                                       ("lfp_overland_m", "lfp_sheet_m", "lfp_shallow_m")) + " m"),
-            ("Channel length / slope", f"{fmt(f.get('lfp_channel_m'), 0)} m / "
-             f"{fmt(f.get('lfp_channel_slope'), 4)} m/m" if _has(f.get("lfp_channel_m")) else None)]))
+            ("Overland / sheet / shallow", " / ".join(fmt(cv(f.get(k), "m"), 0) or "–" for k in
+                                                       ("lfp_overland_m", "lfp_sheet_m", "lfp_shallow_m"))
+             + " " + un("m")),
+            ("Channel length / slope", f"{fmt(f.get('lfp_channel_m'), 0, 'm')} / "
+             f"{fmt(f.get('lfp_channel_slope'), 4)} {un('m/m')}" if _has(f.get("lfp_channel_m")) else None)]))
         items.append(placemark(uid, "lfp", line_geom(to_wgs84(line)), desc))
     folders.append(folder("3 · Longest flow paths", items))
     # road and kilometre posts
@@ -530,19 +565,20 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
             ll = to_wgs84(line)
             allpts += ll
             desc = card(C["kmpost"], "Road alignment", md.get("alignment_source") or "", "", rows_table([
-                ("Chainage", f"{chainage(r.get('chainage_from_m'))} to {chainage(r.get('chainage_to_m'))}"),
+                ("Station" if U.is_us() else "Chainage", f"{chainage(r.get('chainage_from_m'))} to {chainage(r.get('chainage_to_m'))}"),
                 ("Part", fmt(r.get("part")))]))
             items.append(placemark("Road (casing)", "road_case", line_geom(ll)))
             items.append(placemark(f"Road part {r.get('part')}", "road", line_geom(ll), desc))
             c0, c1 = r.get("chainage_from_m") or 0.0, r.get("chainage_to_m") or 0.0
-            km = math.ceil(c0 / 1000.0) * 1000.0
+            post = 304.8 if U.is_us() else 1000.0          # 1,000 ft (10 stations) or 1 km
+            km = math.ceil(c0 / post) * post
             while km <= c1 + 1e-6:
                 p = to_wgs84([along(line, km - c0)])[0]
-                posts.append(placemark(chainage(km)[:-3], "kmpost", point_geom(p),
-                                       card(C["kmpost"], f"Ch {chainage(km)}",
+                posts.append(placemark(chainage(km) if U.is_us() else chainage(km)[:-3], "kmpost", point_geom(p),
+                                       card(C["kmpost"], f"{_ch()} {chainage(km)}",
                                             md.get("alignment_source") or "")))
-                km += 1000.0
-        items.append(folder("Kilometre posts", posts))
+                km += post
+        items.append(folder("1,000-ft stations" if U.is_us() else "Kilometre posts", posts))
         folders.append(folder("4 · Road", items))
     # coverage
     cov = _layer(pkg, "coverage_check", tabs)
@@ -557,7 +593,7 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
             items.append(placemark(f"{(r.get('issue') or '').replace('_', ' ')} "
                                    f"{chainage(r.get('chainage_m')) or ''}", "finding", point_geom(p),
                                    card(C["finding"], (r.get("issue") or "").replace("_", " ").capitalize(),
-                                        f"Ch {chainage(r.get('chainage_m'))}", "", rows_table([
+                                        f"{_ch()} {chainage(r.get('chainage_m'))}", "", rows_table([
                                             ("Area", fmt(r.get("area_km2"), 4, "km²")),
                                             ("Proposed crossing", r.get("uid")),
                                             ("Nearest input crossing", r.get("nearest_uid")),
@@ -576,7 +612,7 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
             if len(line) >= 2:
                 items.append(placemark(f"Flat stretch {chainage(r.get('chainage_m'))}", "flat",
                                        line_geom(to_wgs84(line)),
-                                       card(C["flat"], "Flat stretch", f"Ch {chainage(r.get('chainage_m'))} "
+                                       card(C["flat"], "Flat stretch", f"{_ch()} {chainage(r.get('chainage_m'))} "
                                             f"to {chainage(r.get('chainage_to_m'))}", "", rows_table([
                                                 ("Length", fmt(r.get("length_m"), 0, "m")),
                                                 ("Longitudinal slope", fmt(r.get("slope_long_pct"), 2, "%")),
@@ -589,7 +625,7 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
         folders.append(folder("6 · Channel sections (indicative)", [
             placemark(r.get("outlet_uid"), "xs", line_geom(to_wgs84(r["_geom"])),
                       card(C["xs"], f"Channel section {r.get('outlet_uid')}",
-                           f"{fmt(r.get('xs_dist_m'), 0)} m downstream · quality {r.get('xs_quality')}"))
+                           f"{fmt(r.get('xs_dist_m'), 0, 'm')} downstream · quality {r.get('xs_quality')}"))
             for r in xs if r.get("_geom")], visible=False))
     dv = _layer(pkg, "drainage_divergence", tabs)
     mr = _layer(pkg, "mapped_rivers_used", tabs)
@@ -598,7 +634,7 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
                            card(C["mapped"], r.get("name") or "Mapped waterway", "used for the check",
                                 "", rows_table([("Length in the DEM extent", fmt(r.get("length_m"), 0, "m"))])))
                  for r in mr if r.get("_geom")]
-        items += [placemark(f"Divergence {fmt(r.get('area_km2'), 3)} km²", "divergence",
+        items += [placemark(f"Divergence {fmt(r.get('area_km2'), 3, 'km²')}", "divergence",
                             line_geom(to_wgs84(r["_geom"])),
                             card(C["bad"], "DEM stream leaves the mapped course", "", "", rows_table([
                                 ("Area flowing down it", fmt(r.get("area_km2"), 3, "km²")),
@@ -619,15 +655,15 @@ def build_kml(pkg, to_wgs84, title=None, relief=None):
             items.append(placemark(f"{chainage(r.get('ch_start'))} - {chainage(r.get('ch_end'))}",
                                    "sti_" + worst.replace(" ", "_"), line_geom(to_wgs84(r["_geom"])),
                                    card(STI_COLOURS[worst], "Side-drain siltation (screening)",
-                                        f"Ch {chainage(r.get('ch_start'))} to {chainage(r.get('ch_end'))}",
+                                        f"{_ch()} {chainage(r.get('ch_start'))} to {chainage(r.get('ch_end'))}",
                                         "", rows_table([
                                             ("Left: class / STI p90", f"{r.get('sti_class_lhs') or '–'} / "
                                              f"{fmt(r.get('sti_p90_lhs'), 2) or '–'}"),
                                             ("Right: class / STI p90", f"{r.get('sti_class_rhs') or '–'} / "
                                              f"{fmt(r.get('sti_p90_rhs'), 2) or '–'}"),
                                             ("Flagged length left / right",
-                                             f"{fmt(r.get('siltation_len_lhs_m'), 0) or '–'} / "
-                                             f"{fmt(r.get('siltation_len_rhs_m'), 0) or '–'} m")]),
+                                             f"{fmt(cv(r.get('siltation_len_lhs_m'), 'm'), 0) or '–'} / "
+                                             f"{fmt(cv(r.get('siltation_len_rhs_m'), 'm'), 0) or '–'} {un('m')}")]),
                                         foot="Relative transport capacity within this corridor, "
                                              "not severity.")))
         folders.append(folder("7 · Side-drain siltation (relative)", items, visible=False))
@@ -723,7 +759,7 @@ def legend_png(proposed=True, coverage=True, flats=True, sti=True):
     if proposed:
         entries.append(("fill", C["proposed"], "Catchment (proposed by QEHT)"))
     entries += [("Lines", None), ("line", C["lfp"], "Longest flow path"),
-                ("road", C["road"], "Road alignment"), ("square", C["kmpost"], "Kilometre post")]
+                ("road", C["road"], "Road alignment"), ("square", C["kmpost"], "1,000-ft station" if U.is_us() else "Kilometre post")]
     if coverage:
         entries += [("Coverage check", None), ("triangle", C["finding"], "Finding"),
                     ("diamond", C["sag"], "Sag point")]
@@ -782,7 +818,7 @@ def title_png(title, md):
     ax.add_patch(FancyBboxPatch((0.03, 0.03), 5.84, 0.84, boxstyle="round,pad=0,rounding_size=0.08",
                                 fc="#2f4a63", ec="none"))
     ax.text(0.18, 0.66, title, color="white", fontsize=11, fontweight="bold", va="center")
-    ax.text(0.18, 0.42, f"DEM: {md.get('dem_source', '')} · cell {md.get('cell_size_m', '')} m · "
+    ax.text(0.18, 0.42, f"DEM: {md.get('dem_source', '')} · cell {U.convert_numbers(md.get('cell_size_m', ''), 'm')} {un('m')} · "
             f"flat method {md.get('flat_method', '')}", color="#dbe6f0", fontsize=7.5, va="center")
     ax.text(0.18, 0.2, f"Package CRS EPSG:{md.get('crs_epsg', '')}, shown in WGS 84 · QEHT "
             f"{md.get('qeht_version', '')} · {datetime.date.today().isoformat()} · terrain values, "

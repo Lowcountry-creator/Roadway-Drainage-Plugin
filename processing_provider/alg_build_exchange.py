@@ -368,7 +368,7 @@ class BuildHeasExchangeAlgorithm(QehtAlgorithm):
         snap_threshold = self.parameterAsDouble(parameters, SNAP_THRESHOLD, context)
         local = self.parameterAsBool(parameters, LOCAL, context)
         sheet_cap = (self.parameterAsDouble(parameters, "SHEET_CAP", context)
-                     if "SHEET_CAP" in parameters else 100.0)
+                     if "SHEET_CAP" in parameters else self.si_default("SHEET_CAP"))
 
         site_fields = {"on_site": [self.field_parameter(parameters, "ONSITE_FIELD", context)
                                    if "ONSITE_FIELD" in parameters else None,

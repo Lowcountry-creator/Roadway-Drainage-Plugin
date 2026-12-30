@@ -29,6 +29,7 @@ import math
 import re
 import sqlite3
 
+from .. import units_us as U
 from ..interop import gpkg
 from ..interop.heas_exchange import crs_check, validate_exchange
 from ..report.run_report import CSS, _e, _fmt, _has, _table
@@ -251,7 +252,7 @@ def compare_packages(old_path, new_path, tolerance=TOLERANCE_M, change_pct=CHANG
         out.update(x=at[0], y=at[1])
         out.update(more)
         if out["other_uids"] and not (a and b):
-            notes.append(f"also within {tolerance:g} m but matched to a closer crossing: {out['other_uids']}")
+            notes.append(f"also within {U.tlen(tolerance, 'g')} but matched to a closer crossing: {out['other_uids']}")
         if a and b:
             for name, _, _, _ in VALUES:
                 out[f"{name}_ratio"] = _ratio(a[name], b[name])
@@ -266,7 +267,7 @@ def compare_packages(old_path, new_path, tolerance=TOLERANCE_M, change_pct=CHANG
             if a["status"] != b["status"]:
                 notes.append(f"was {_status(a['status'])}, now {_status(b['status'])}")
             if out["ambiguous"]:
-                notes.append(f"matched to the closest; also within {tolerance:g} m: {out['other_uids']}")
+                notes.append(f"matched to the closest; also within {U.tlen(tolerance, 'g')}: {out['other_uids']}")
         out["note"] = "; ".join(notes)
         rows.append(out)
 
@@ -371,9 +372,7 @@ def changes_svg(result, width=1040):
         out.append(f'<circle cx="{x}" cy="16" r="5" fill="{colour}"/><text x="{x + 9}" y="20" font-size="11" '
                    f'fill="#1d2330">{name}</text>')
         x += 90
-    bar = 10 ** math.floor(math.log10(span / 4))
-    bar = max(m * bar for m in (1, 2, 5) if m * bar <= span / 4)
-    label = f"{bar / 1000:g} km" if bar >= 1000 else f"{bar:g} m"
+    bar, label = U.scale_bar(span / 4)
     out.append(f'<rect x="{pad}" y="{height - 16}" width="{bar * s:.1f}" height="4" fill="#1f2a44"/>'
                f'<text x="{pad + bar * s + 6:.1f}" y="{height - 11}" font-size="11" fill="#1f2a44">{label}</text>'
                f'<text x="{width - pad}" y="20" font-size="11" text-anchor="end" fill="#1f2a44">North is up</text></svg>')
@@ -389,8 +388,8 @@ def build_report(result, title="Change report"):
     body = [f"<h1>{_e(title)}</h1>", f'<p class="sub">Old: <code>{_e(result["old"])}</code><br>New: <code>{_e(result["new"])}</code></p>',
             '<div class="cards">' + "".join(f'<div class="card"><div class="k">{_e(k)}</div><div class="v">{v}</div></div>'
                                             for k, v in cards) + "</div>",
-            f'<p class="note">Crossings are matched by location within {result["tolerance"]:g} m, one to one, not by ID. '
-            f'<b>Moved</b>: the outlet is more than one cell ({result["cell"]:g} m) away. <b>Changed</b>: not moved, but a value '
+            f'<p class="note">Crossings are matched by location within {U.tlen(result["tolerance"], "g")}, one to one, not by ID. '
+            f'<b>Moved</b>: the outlet is more than one cell ({U.tlen(result["cell"], "g")}) away. <b>Changed</b>: not moved, but a value '
             f'differs by more than {result["change_pct"]:g} %. An area ratio of {SIZE_RATIO:g} or more either way is a screening '
             "sign that a structure size could change; it is not a design check.</p>"]
     if result["notes"]:
@@ -403,8 +402,8 @@ def build_report(result, title="Change report"):
     lines = [f"<b>DEM:</b> {dem}."]
     if result["road"]:
         rd = result["road"]
-        lines.append(f"<b>Road:</b> {rd['old_m']:,.0f} m and {rd['new_m']:,.0f} m long; "
-                     + ("the same line." if rd["largest_m"] < 0.01 else f"up to {rd['largest_m']:,.1f} m apart."))
+        lines.append(f"<b>Road:</b> {U.tlen(rd['old_m'], ',.0f')} and {U.tlen(rd['new_m'], ',.0f')} long; "
+                     + ("the same line." if rd["largest_m"] < 0.01 else f"up to {U.tlen(rd['largest_m'], ',.1f')} apart."))
     body.append("<p>" + "<br>".join(lines) + "</p>")
     if result["settings"]:
         cut = [(k, *(v if len(v) <= 160 else v[:157] + "…" for v in (a, b))) for k, a, b in result["settings"]]
@@ -415,12 +414,19 @@ def build_report(result, title="Change report"):
 
     def pair(r, name):
         a, b, q = r[f"{name}_old"], r[f"{name}_new"], r[f"{name}_ratio"]
+        unit = {"area_km2": "km2", "lfp_length_m": "m"}.get(name)
+        if unit and U.is_us():
+            a, b = (U.disp(x, unit) if _has(x) else x for x in (a, b))
         text = f"{_fmt(a)} → {_fmt(b)}"
         return text + (f"<br><b>× {q:.2f}</b>" if q is not None and abs(q - 1) >= 0.005 else "")
 
     used = [v for v in VALUES if any(_has(r[f"{v[0]}_{s}"]) for r in result["rows"] for s in ("old", "new"))]
-    cols = ["Change", "Old ID", "New ID", "Chainage (m)", "Shift (m)"] + [v[1] for v in used] + ["Notes"]
-    num = {"Chainage (m)", "Shift (m)"} | {v[1] for v in used}
+    us = U.is_us()
+    c_ch, c_sh = ("Station", "Shift (ft)") if us else ("Chainage (m)", "Shift (m)")
+    lab = {v[1]: (v[1].replace("(km²)", "(ac)").replace("(m/m)", "(ft/ft)").replace("(m)", "(ft)") if us else v[1])
+           for v in VALUES}
+    cols = ["Change", "Old ID", "New ID", c_ch, c_sh] + [lab[v[1]] for v in used] + ["Notes"]
+    num = {c_ch, c_sh} | {lab[v[1]] for v in used}
     for heading, keep in (("Crossings that differ", lambda r: r["change"] != UNCHANGED),
                           ("Unchanged crossings", lambda r: r["change"] == UNCHANGED)):
         rows = []
@@ -429,10 +435,10 @@ def build_report(result, title="Change report"):
             note = _e(r["note"])
             rows.append(dict({"Change": f'<span class="tag" style="background:{COLOURS[r["change"]]}">{r["change"]}</span>',
                               "Old ID": _e(r["uid_old"]) or "–", "New ID": _e(r["uid_new"]) or "–",
-                              "Chainage (m)": "–" if ch is None else f"{ch:,.0f}",
-                              "Shift (m)": "–" if r["outlet_shift_m"] is None else f"{r['outlet_shift_m']:,.0f}",
+                              c_ch: "–" if ch is None else (U.station(ch) if us else f"{ch:,.0f}"),
+                              c_sh: "–" if r["outlet_shift_m"] is None else f"{U.disp(r['outlet_shift_m'], 'm'):,.0f}",
                               "Notes": ('<span class="flag">size could change</span>' + ("; " if note else "") if r["size_change"] else "")
-                              + note}, **{v[1]: pair(r, v[0]) for v in used}))
+                              + note}, **{lab[v[1]]: pair(r, v[0]) for v in used}))
         body.append(f"<h2>{heading}</h2>" + (_table(cols, rows, num) if rows else "<p>None.</p>"))
     return (f'<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>{_e(title)}</title><style>{CSS}</style></head>'
             f'<body><main>{"".join(body)}</main></body></html>')

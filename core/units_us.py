@@ -159,3 +159,270 @@ def units_row(columns_si, units=None):
         if c == "area_km2":
             out.append("mi2")
     return out
+
+
+# ---------------------------------------------------------------------------
+# Display units (fork 1.3.0-sc.2): one switch for everything a person types or
+# reads. "us" is the default. "si" reproduces upstream QEHT exactly and is what
+# the upstream test suites run in. Set it with the environment variable
+# QEHT_UNITS=si before QGIS starts, or with set_mode() in a script. The core
+# always computes in metres; the switch only changes labels, dialog values and
+# printed text.
+# ---------------------------------------------------------------------------
+import os as _os
+
+_MODE = None
+FT3_PER_M3 = FT_PER_M ** 3
+FT2_PER_M2 = FT_PER_M ** 2
+LB_FT3_PER_KG_M3 = 0.45359237 ** -1 / FT3_PER_M3      # 1 lb = 0.45359237 kg exactly
+
+
+def mode():
+    """'us' or 'si'."""
+    global _MODE
+    if _MODE is None:
+        m = (_os.environ.get("QEHT_UNITS") or "us").strip().lower()
+        _MODE = m if m in ("us", "si") else "us"
+    return _MODE
+
+
+def set_mode(m):
+    global _MODE
+    if m not in ("us", "si"):
+        raise ValueError("units mode must be 'us' or 'si'")
+    _MODE = m
+    return m
+
+
+def is_us():
+    return mode() == "us"
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _nice(v):
+    """A converted value at a readable precision (about three significant figures)."""
+    a = abs(v)
+    if a >= 100:
+        return f"{v:,.0f}"
+    if a >= 10:
+        return f"{v:.1f}"
+    if a >= 1:
+        return f"{v:.2f}"
+    return f"{v:.3g}"
+
+
+def tlen(m, spec=".0f", si="m"):
+    """Length text. SI: the upstream text ('37 m'); US: feet at the same format."""
+    if not _num(m):
+        return "–"
+    return f"{m * FT_PER_M:{spec}} ft" if is_us() else f"{m:{spec}} {si}"
+
+
+def tlen_long(m):
+    """A long distance: miles above 1,000 ft in US mode, km above 1,000 m in SI."""
+    if not _num(m):
+        return "–"
+    if is_us():
+        ft = m * FT_PER_M
+        return f"{ft / 5280.0:.2f} mi" if ft >= 5280.0 else f"{ft:,.0f} ft"
+    return f"{m / 1000:g} km" if m >= 1000 else f"{m:g} m"
+
+
+def tarea(km2, spec=".3g", si="km²"):
+    """Area text. SI: upstream ('1.23 km²'); US: acres, with square miles
+    added from one square mile up."""
+    if not _num(km2):
+        return "–"
+    if not is_us():
+        return f"{km2:{spec}} {si}"
+    ac = km2 * AC_PER_KM2
+    return f"{_nice(ac)} ac" + (f" ({ac / 640.0:.2f} mi²)" if ac >= 640.0 else "")
+
+
+def tarea_m2(m2, spec=",.0f", si="m²"):
+    if not _num(m2):
+        return "–"
+    return f"{m2 * FT2_PER_M2:{spec}} ft²" if is_us() else f"{m2:{spec}} {si}"
+
+
+def tvol(m3, spec=",.0f", si="m³"):
+    if not _num(m3):
+        return "–"
+    return f"{m3 * FT3_PER_M3:{spec}} ft³" if is_us() else f"{m3:{spec}} {si}"
+
+
+def tdepth(mm, spec=".0f"):
+    if not _num(mm):
+        return "–"
+    return f"{mm * IN_PER_MM:.2f} in" if is_us() else f"{mm:{spec}} mm"
+
+
+def disp(value, unit, field=""):
+    """Value in the display unit of the current mode (unchanged in SI)."""
+    return convert(value, unit, field) if is_us() else value
+
+
+def disp_unit(unit, field=""):
+    """Label of the display unit ('km2' -> 'ac' in US mode)."""
+    if not is_us() or field in KEEP:
+        return unit
+    return BY_UNIT.get("km2" if unit == "km²" else unit, (unit,))[0]
+
+
+def disp_field(field, units=None):
+    """Column heading for a package field in the current mode (area_km2 -> area_ac)."""
+    if not is_us():
+        return field
+    return us_name(field, unit_of(field, units))
+
+
+def disp_value(field, value, units=None):
+    """A package field's value in the current mode."""
+    if not is_us():
+        return value
+    return convert(value, unit_of(field, units), field)
+
+
+def chain(m, spec=",.1f"):
+    """Chainage text: 100-ft stationing in US mode, metres in SI."""
+    if not _num(m):
+        return "–"
+    return station(m) if is_us() else f"{m:{spec}}"
+
+
+# -- dialog inputs ----------------------------------------------------------
+# (token in the upstream label, US label text, SI value = typed value x factor)
+_PARAM_RULES = (
+    ("(m/m)", "(ft/ft)", 1.0),
+    ("(kg/m3)", "(lb/ft3)", 1.0 / LB_FT3_PER_KG_M3),
+    ("(km2", "(acres", 1.0 / AC_PER_KM2),
+    ("(mm", "(in", 25.4),
+    ("(cm)", "(in)", 2.54),
+    ("(m)", "(ft)", 0.3048),
+    ("(m;", "(ft;", 0.3048),
+    ("(m ", "(ft ", 0.3048),
+)
+_PARAM_TEXT = (
+    ("about 1 for OSM, 10 for HydroRIVERS", "about 250 for NHD or OSM, 2,500 for HydroRIVERS"),
+    ("validity ~100 m slope length", "validity ~330 ft slope length"),
+    ("blank = native, converted to metres", "blank = native; the prepared DEM is stored in metres"),
+    ("0 = stream threshold", "0 = stream threshold"),
+    ("chainage", "station"), ("Chainage", "Station"),
+)
+# name -> (US label, factor): inputs whose upstream label carries no unit
+_PARAM_NAMED = {
+    "K_VALUE": ("K erodibility, US units (ton.ac.h per 100 ac.ft-tonf.in), single value (used when "
+                "no raster)", K_SI_PER_US),
+    "R_VALUE": ("R erosivity, US units (100 ft-tonf.in per ac.h.yr), single value (used when no "
+                "raster)", R_SI_PER_US),
+}
+# US-mode defaults that are not a plain conversion of the upstream default
+US_DEFAULTS = {
+    "STREAM_KM2": 25.0,        # acres: cross-drain scale on lidar (judgement, see docs/SC_REVIEW.md)
+    "SHEET_CAP": 100.0,        # ft: sheet-flow limit of NEH 630 Ch. 15 (2010)
+}
+
+
+def us_param(name, description):
+    """-> (US label, factor to SI) for a numeric dialog input, or (None, None)
+    when the input has no unit to convert."""
+    if name in _PARAM_NAMED:
+        return _PARAM_NAMED[name]
+    for token, new, factor in _PARAM_RULES:
+        if token in description:
+            text = description.replace(token, new)
+            for a, b in _PARAM_TEXT:
+                text = text.replace(a, b)
+            return text, factor
+    return None, None
+
+
+_LABEL_TEXT = (
+    ("chainage", "stationing"), ("Chainage", "Stationing"),
+    ("FABDEM 30 m, bilinear to UTM 37S", "SCDNR lidar 5 ft, bilinear to UTM 17N"),
+    ("e.g. 'ALOS 30 m'", "e.g. 'SCDNR lidar 5 ft'"),
+    ("(raw, projected, metres)", "(raw, projected, metres; use Prepare DEM for a DEM in feet)"),
+)
+
+
+def us_label(description):
+    """The label of an input that has no number to convert, in US wording."""
+    for a, b in _LABEL_TEXT:
+        description = description.replace(a, b)
+    return description
+
+
+def round3(v):
+    """Three significant figures, for converted dialog defaults."""
+    if not _num(v) or v == 0:
+        return v
+    return round(v, 2 - int(math.floor(math.log10(abs(v)))))
+
+
+def scale_bar(target_m):
+    """Length (in metres on the map) and label of a scale bar no longer than
+    target_m: a round number of feet or miles in US mode, of m or km in SI."""
+    def nice(t):
+        mag = 10 ** math.floor(math.log10(t))
+        return max(m * mag for m in (1, 2, 5) if m * mag <= t)
+    if not is_us():
+        bar = nice(target_m)
+        return bar, (f"{bar / 1000:g} km" if bar >= 1000 else f"{bar:g} m")
+    ft = target_m * FT_PER_M
+    if ft >= 5280.0:
+        mi = nice(ft / 5280.0)
+        return mi * 5280.0 / FT_PER_M, f"{mi:g} mi"
+    bar = nice(ft)
+    return bar / FT_PER_M, f"{bar:,.0f} ft"
+
+
+_NUMBER = re.compile(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
+
+
+def convert_numbers(text, unit):
+    """Convert every number in a metadata string ('10 x 10', '0-20') from the SI
+    unit to its US unit; unchanged in SI mode or when the unit has no US form."""
+    spec = BY_UNIT.get(unit)
+    if not is_us() or spec is None or text in (None, ""):
+        return text
+    return _NUMBER.sub(lambda m: _nice(float(m.group()) * spec[1]).replace(",", ""), str(text))
+
+
+CHAINAGE_FIELDS = ("chainage_m", "chainage_to_m", "chainage_from_m")
+
+
+# -- free text (log lines) ---------------------------------------------------
+# us_text is a text filter (a pattern search over a finished sentence), used
+# only for Processing log lines, where the wording comes from many tools. Every
+# report, sheet, table and KMZ value is converted from the number instead.
+
+_TXT_UNITS = {"km2": ("ac", AC_PER_KM2), "km²": ("ac", AC_PER_KM2),
+              "km": ("mi", MI_PER_KM), "mm": ("in", IN_PER_MM),
+              "m3": ("ft³", FT_PER_M ** 3), "m³": ("ft³", FT_PER_M ** 3),
+              "m2": ("ft²", FT_PER_M ** 2), "m²": ("ft²", FT_PER_M ** 2),
+              "m": ("ft", FT_PER_M)}
+_TXT_NUM = r"-?\d[\d,]*(?:\.\d+)?"
+_TXT = re.compile(r"(?<![\w.+])((?:" + _TXT_NUM + r"\s(?:x|/|-|to)\s)*)(" + _TXT_NUM
+                  + r")(\s?)(km2|km²|km|mm|m3|m³|m2|m²|m)(?![\w/²³])")
+_TXT_ONE = re.compile(_TXT_NUM)
+_TXT_CH = re.compile(r"\bch (" + _TXT_NUM + r")(?:\sm\b)?")
+
+
+def us_text(text):
+    """A log line with its metric quantities ('12.5 m', '0.4 km2', '5 x 5 m')
+    rewritten in US customary units. Unchanged in SI mode."""
+    if not is_us() or not isinstance(text, str):
+        return text
+
+    def one(m, factor):
+        return _nice(float(m.group(0).replace(",", "")) * factor)
+
+    def repl(m):
+        unit, factor = _TXT_UNITS[m.group(4)]
+        lead = _TXT_ONE.sub(lambda n: one(n, factor), m.group(1))
+        return lead + one(_TXT_ONE.match(m.group(2)), factor) + (m.group(3) or " ") + unit
+    text = _TXT_CH.sub(lambda m: "Sta " + station(float(m.group(1).replace(",", ""))), text)
+    return _TXT.sub(repl, text)

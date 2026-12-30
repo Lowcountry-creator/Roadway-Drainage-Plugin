@@ -32,6 +32,7 @@ HydroRIVERS).
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as U
 import json
 import math
 
@@ -174,14 +175,14 @@ def crossing_fields(crossings, lines, names, tol_m, threshold_km2, far_m=1000.0)
         b["map_river_name"] = (names[i] if names and names[i] not in (None, "") else None)
         area = a.get("acc_at_outlet_km2")
         if area is not None and threshold_km2 and area < threshold_km2:
-            b["map_note"] = (f"{area:.3g} km2 is below the comparison threshold "
-                             f"({threshold_km2:g} km2): the map is not expected to show it")
+            b["map_note"] = (f"{U.tarea(area, '.3g', 'km2')} is below the comparison threshold "
+                             f"({U.tarea(threshold_km2, 'g', 'km2')}): the map is not expected to show it")
         elif d > far_m:
-            b["map_note"] = f"no mapped line within {far_m:g} m"
+            b["map_note"] = f"no mapped line within {U.tlen(far_m, 'g')}"
         else:
             b["map_agrees"] = int(d <= tol_m)
             if not b["map_agrees"]:
-                b["map_note"] = f"nearest mapped line {d:.0f} m away (tolerance {tol_m:g} m)"
+                b["map_note"] = f"nearest mapped line {U.tlen(d, '.0f')} away (tolerance {U.tlen(tol_m, 'g')})"
         out.append(b)
     return out
 
@@ -208,7 +209,7 @@ def uncovered_rivers(lines, names, alignment, crossing_chainages, search_m=50.0)
                 "area_km2": None, "uid": None, "nearest_uid": None,
                 "nearest_m": near if math.isfinite(near) else None,
                 "note": f"mapped river '{nm}' crosses the road with no crossing within "
-                        f"{search_m:g} m (designer decides)"}))
+                        f"{U.tlen(search_m, 'g')} (designer decides)"}))
     return out
 
 
