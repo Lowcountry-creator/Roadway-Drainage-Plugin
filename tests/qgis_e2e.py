@@ -238,10 +238,20 @@ def main():
     check("KMZ: one crossing placemark per crossing",
           kml.count("<styleUrl>#x_existing</styleUrl>") + kml.count("<styleUrl>#x_proposed</styleUrl>") == len(cr))
     cells = read_xlsx_cells(r["XLSX"], 1)
-    heads = [cells.get(f"{col_letter(i)}1") for i in range(len(CHARACTERISTICS))]
+    heads = [cells.get(f"{col_letter(i)}1") for i in range(len(CHARACTERISTICS) + 2)]
     ai = heads.index("Area")
     row = next(rr for rr in range(3, 3 + len(cr)) if cells.get(f"A{rr}") == uid)
-    check("XLSX area = package area", math.isclose(cells[f"{col_letter(ai)}{row}"], a["area_km2"]))
+    # the fork writes the workbook in US customary units by default (acres, then sq mi)
+    check("XLSX area (acres) = package area (km2) x 247.105",
+          cells.get(f"{col_letter(ai)}2") == "ac" and
+          math.isclose(cells[f"{col_letter(ai)}{row}"], a["area_km2"] * 247.10538146716534, rel_tol=1e-9)
+          and math.isclose(cells[f"{col_letter(ai + 1)}{row}"], a["area_km2"] / 2.589988110336, rel_tol=1e-9))
+    r_si = processing.run("qeht:exportpackage", {"PACKAGE": pkg, "XLSX": out("e_si.xlsx"), "US_UNITS": False})
+    cells_si = read_xlsx_cells(r_si["XLSX"], 1)
+    si_ai = [cells_si.get(f"{col_letter(i)}1") for i in range(len(CHARACTERISTICS))].index("Area")
+    check("XLSX area = package area with US units off",
+          cells_si.get(f"{col_letter(si_ai)}2") == "km²"
+          and math.isclose(cells_si[f"{col_letter(si_ai)}{row}"], a["area_km2"]))
     ti = heads.index("Tc Kirpich")
     check("XLSX Tc Kirpich = package value", math.isclose(cells[f"{col_letter(ti)}{row}"], x["tc_kirpich_min"]))
 

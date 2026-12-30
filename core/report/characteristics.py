@@ -159,3 +159,33 @@ def write_tc_csv(package_path, out_csv):
             wr.writerow(["" if not _has(r[c]) else
                          (round(r[c], 6) if isinstance(r[c], float) else r[c]) for c in cols])
     return out_csv, len(rows)
+
+
+def _write_us(cols, rows, out_csv):
+    """Write a table in US customary units with a units row under the header
+    (fork addition, 1.3.0-sc.1). The SI table next to it is the record."""
+    from ..units_us import to_us, units_row
+    ucols, urows = to_us(cols, rows)
+    os.makedirs(os.path.dirname(os.path.abspath(out_csv)), exist_ok=True)
+    with open(out_csv, "w", newline="", encoding="utf-8") as f:
+        wr = csv.writer(f)
+        wr.writerow(ucols)
+        wr.writerow(units_row(cols))
+        for r in urows:
+            wr.writerow(["" if not _has(r[c]) else
+                         (round(r[c], 6) if isinstance(r[c], float) else r[c]) for c in ucols])
+    return out_csv, len(urows)
+
+
+def write_characteristics_us_csv(package_path, out_csv, extra=None):
+    """The characteristics table in feet, miles, acres, square miles and inches.
+    Row 2 gives the unit of every column. Coordinates stay in the DEM CRS."""
+    cols, rows = characteristics_rows(package_path, extra)
+    return _write_us(cols, rows, out_csv)
+
+
+def write_tc_us_csv(package_path, out_csv):
+    """The time-of-concentration table with US customary inputs (Tc is in minutes
+    either way; tc_basis_json in the package keeps the SI inputs)."""
+    cols, rows = tc_rows(package_path)
+    return _write_us(cols, rows, out_csv)

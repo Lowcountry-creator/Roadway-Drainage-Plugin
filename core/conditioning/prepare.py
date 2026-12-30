@@ -38,6 +38,36 @@ import numpy as np
 from ..raster import audit_nodata, audit_resampling, audit_precision, precision_stats, resampling_stats
 
 RESAMPLING = ("bilinear", "cubic")
+# Elevation unit of the input -> metres per unit (fork addition, 1.3.0-sc.1).
+# International foot: 0.3048 m exactly. US survey foot: 1200/3937 m, retired by
+# NIST/NGS on 2022-12-31 (85 FR 62698) but still the unit of older State Plane data.
+Z_UNITS = {"metre": 1.0, "international_foot": 0.3048, "us_survey_foot": 1200.0 / 3937.0}
+_Z_FROM_BAND = {"m": "metre", "metre": "metre", "meter": "metre", "metres": "metre",
+                "meters": "metre", "ft": "international_foot", "foot": "international_foot",
+                "feet": "international_foot", "international foot": "international_foot",
+                "ftus": "us_survey_foot", "us-ft": "us_survey_foot", "foot_us": "us_survey_foot",
+                "us survey foot": "us_survey_foot", "us survey feet": "us_survey_foot"}
+
+
+def resolve_z_unit(z_unit, band_unit, horizontal_m_per_unit):
+    """-> (unit key, how it was decided). "auto" reads the band's unit type;
+    when the band says nothing and the horizontal CRS is in feet it REFUSES,
+    because a foot grid usually has foot elevations and a silent guess either
+    way would be wrong for someone."""
+    if z_unit and z_unit != "auto":
+        if z_unit not in Z_UNITS:
+            raise ValueError(f"Elevation unit must be 'auto' or one of {sorted(Z_UNITS)}.")
+        return z_unit, "user choice"
+    key = _Z_FROM_BAND.get((band_unit or "").strip().lower())
+    if key:
+        return key, f"band unit type '{band_unit}'"
+    if abs((horizontal_m_per_unit or 1.0) - 1.0) > 1e-6:
+        raise ValueError(
+            "The DEM's CRS is in feet and the file does not state its elevation unit. Choose "
+            "the elevation unit (metres, international feet or US survey feet) from the "
+            "product's metadata; QEHT will not guess. South Carolina lidar DEMs from SCDNR / "
+            "NOAA Digital Coast are usually in feet.")
+    return "metre", "not stated in the file; CRS is metric, metres assumed"
 OUT_NODATA = -9999.0
 AUDIT_MAX_CELLS = 16_000_000          # larger inputs are audited on a central window
 
@@ -157,12 +187,14 @@ def audit(ds):
 
 def prepare_dem(paths, out_path, target="auto", cell_m=None, resampling="bilinear",
                 clip_bounds=None, clip_crs=None, buffer_m=2000.0, nodata_override=None,
-                source_text="", log_path=None, progress=None):
+                source_text="", log_path=None, progress=None, z_unit="auto"):
     """Merge, clip, reproject and audit DEM tiles -> the prepared DEM.
 
     target: "auto" (WGS 84 / UTM zone of the extent centre), an EPSG int or
     a WKT / 'EPSG:n' string. clip_bounds: (xmin, ymin, xmax, ymax) in
     clip_crs (WKT or 'EPSG:n'), or None for the whole merged extent.
+    z_unit: "auto", "metre", "international_foot" or "us_survey_foot": the
+    elevation unit of the INPUT; the output is always metres.
     Returns the log dict (also written to log_path as JSON when given).
     """
     from osgeo import gdal
@@ -211,6 +243,16 @@ def prepare_dem(paths, out_path, target="auto", cell_m=None, resampling="bilinea
             target_desc = dst if dst.upper().startswith("EPSG:") else _srs(dst).GetName()
         if _srs(dst).IsGeographic():
             raise ValueError("The target CRS is geographic; QEHT needs a projected, metric CRS.")
+        if abs((_srs(dst).GetLinearUnits() or 1.0) - 1.0) > 1e-6:
+            raise ValueError(
+                f"The target CRS is in '{_srs(dst).GetLinearUnitsName()}', not metres. QEHT "
+                "computes in metres: choose a metric CRS (for South Carolina, NAD83(2011) / UTM "
+                "zone 17N, EPSG:6346, or NAD83(2011) / South Carolina in metres, EPSG:6569). "
+                "Results are reported in US customary units in the *_us tables and workbook.")
+        src_srs = _srs(src_wkt)
+        h_unit = 1.0 if src_srs.IsGeographic() else (src_srs.GetLinearUnits() or 1.0)
+        z_key, z_how = resolve_z_unit(z_unit, vrt.GetRasterBand(1).GetUnitType(), h_unit)
+        z_factor = Z_UNITS[z_key]
         ncx, ncy = native_cell_m(gt, src_wkt, lat)
         cell = float(cell_m) if cell_m else round(max(ncx, ncy), 1)
         if cell <= 0:
@@ -232,13 +274,28 @@ def prepare_dem(paths, out_path, target="auto", cell_m=None, resampling="bilinea
         if os.path.exists(out_path):
             gdal.GetDriverByName("GTiff").Delete(out_path)
         out = gdal.Warp(out_path, vrt, options=gdal.WarpOptions(**wopt))
+        ob = out.GetRasterBand(1)
+        if z_factor != 1.0:                   # elevations to metres, block by block
+            bx, by = ob.GetBlockSize()
+            step = max(by, 1) * max(1, 4_000_000 // max(out.RasterXSize * max(by, 1), 1))
+            for y0 in range(0, out.RasterYSize, step):
+                n = min(step, out.RasterYSize - y0)
+                a = ob.ReadAsArray(0, y0, out.RasterXSize, n).astype(np.float32)
+                keep = a == np.float32(OUT_NODATA)
+                a *= np.float32(z_factor)
+                a[keep] = OUT_NODATA
+                ob.WriteArray(a, 0, y0)
+            ob.FlushCache()
+        ob.SetUnitType("metre")
         a_in = audit(vrt)
         a_out = audit(out)
         when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         prep = (f"QEHT prepare DEM {when}: {len(paths)} tile(s) -> {target_desc}, cell {cell:g} m, "
                 f"{resampling}, float32, NoData {OUT_NODATA:g}, target-aligned"
                 + (f", clipped with a {buffer_m:g} m buffer" if clip_out else "")
-                + (f", input NoData override {nodata_override:g}" if nodata_override is not None else ""))
+                + (f", input NoData override {nodata_override:g}" if nodata_override is not None else "")
+                + (f", elevations converted from {z_key.replace('_', ' ')} to metres "
+                   f"(x {z_factor:.10g})" if z_factor != 1.0 else ""))
         md = {"QEHT_DEM_PREP": prep, "QEHT_TOOL": "Prepare DEM for hydrology"}
         if source_text:
             md["QEHT_DEM_SOURCE"] = source_text
@@ -262,6 +319,8 @@ def prepare_dem(paths, out_path, target="auto", cell_m=None, resampling="bilinea
                               ncy / max(1e-9, 1.0 - a_in["duplicated_row_share"])],
         "target_crs": target_desc, "cell_m": cell, "resampling": resampling,
         "nodata_override": nodata_override, "clip_bounds_target": clip_out,
+        "input_elevation_unit": z_key, "input_elevation_unit_basis": z_how,
+        "elevation_factor_to_m": z_factor,
         "buffer_m": buffer_m if clip_out else None, "output": out_path, "output_info": out_info,
         "zone_note": zone_note, "audit_input": a_in, "audit_output": a_out, "input_damaged_upstream": bool(upstream),
         "advice": ("The INPUT already repeats rows or columns: the damage is upstream and "

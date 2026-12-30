@@ -24,6 +24,31 @@ judgement - check it against local practice before design use:
     70, 90, 95, 100        no TR-55 equivalent - no CN unless the user's
                            lookup gives one (cells reported, not invented)
 
+NLCD (South Carolina / US fork addition, 1.3.0-sc.1). The class codes of the
+USGS National Land Cover Database (Anderson Level II legend, NLCD 2001
+onward) do not collide with WorldCover's, except 90 and 95, which are
+wetlands in both, so an NLCD raster can be given as the land cover and is
+recognised by its codes. The match to TR-55 (1986) Table 2-2 is again a
+PROXY by judgement:
+
+    11 Open water                  100 (convention)
+    21 Developed, open space       Open space (condition)
+    22 Developed, low intensity    Residential, 1/4 acre lots (38 % impervious)
+    23 Developed, medium intensity Residential, 1/8 acre or less (65 % impervious)
+    24 Developed, high intensity   Commercial and business (85 % impervious)
+    31 Barren land                 Fallow, bare soil
+    41, 42, 43 Forest              Woods (condition)
+    52 Shrub / scrub               Brush (condition)
+    71 Grassland / herbaceous      Pasture, grassland or range (condition)
+    81 Pasture / hay               Pasture, grassland or range (condition)
+    82 Cultivated crops            Row crops, straight row
+    90, 95 Wetlands, 12 Ice        no TR-55 cover - no CN unless the user's
+                                   lookup gives one. Wetlands are a large
+                                   share of Lowcountry catchments: read
+                                   cn_coverage_pct and lc_pct_wetland, and
+                                   set a wetland CN by the reviewing agency's
+                                   practice in a lookup CSV.
+
 Condition good / fair / poor is a run parameter (default fair). Dual HSGs
 (A/D, B/D, C/D) are used as D (undrained).
 
@@ -53,9 +78,30 @@ TR55 = {  # (cover, {condition: (A, B, C, D)})
     50: ("Commercial and business, 85% impervious", {"any": (89, 92, 94, 95)}),
     60: ("Fallow, bare soil", {"any": (77, 86, 91, 94)}),
     80: ("Open water (convention)", {"any": (100, 100, 100, 100)}),
+    # NLCD classes (fork addition; TR-55 1986 Table 2-2, same values as the rows above
+    # where the TR-55 cover is the same)
+    11: ("Open water (convention)", {"any": (100, 100, 100, 100)}),
+    21: ("Open space (lawns, parks)",
+         {"poor": (68, 79, 86, 89), "fair": (49, 69, 79, 84), "good": (39, 61, 74, 80)}),
+    22: ("Residential, 1/4 acre lots, 38% impervious", {"any": (61, 75, 83, 87)}),
+    23: ("Residential, 1/8 acre or less, 65% impervious", {"any": (77, 85, 90, 92)}),
+    24: ("Commercial and business, 85% impervious", {"any": (89, 92, 94, 95)}),
+    31: ("Fallow, bare soil", {"any": (77, 86, 91, 94)}),
+    41: ("Woods", {"poor": (45, 66, 77, 83), "fair": (36, 60, 73, 79), "good": (30, 55, 70, 77)}),
+    42: ("Woods", {"poor": (45, 66, 77, 83), "fair": (36, 60, 73, 79), "good": (30, 55, 70, 77)}),
+    43: ("Woods", {"poor": (45, 66, 77, 83), "fair": (36, 60, 73, 79), "good": (30, 55, 70, 77)}),
+    52: ("Brush", {"poor": (48, 67, 77, 83), "fair": (35, 56, 70, 77), "good": (30, 48, 65, 73)}),
+    71: ("Pasture, grassland or range",
+         {"poor": (68, 79, 86, 89), "fair": (49, 69, 79, 84), "good": (39, 61, 74, 80)}),
+    81: ("Pasture, grassland or range",
+         {"poor": (68, 79, 86, 89), "fair": (49, 69, 79, 84), "good": (39, 61, 74, 80)}),
+    82: ("Row crops, straight row",
+         {"poor": (72, 81, 88, 91), "fair": (67, 78, 85, 89), "good": (67, 78, 85, 89)}),
 }
-LC_GROUPS = {"tree": (10,), "shrub": (20,), "grass": (30,), "crop": (40,), "built": (50,),
-             "bare": (60,), "water": (80,), "wetland": (90, 95), "other": (70, 100)}
+NLCD_CLASSES = (11, 12, 21, 22, 23, 24, 31, 41, 42, 43, 52, 71, 81, 82)
+LC_GROUPS = {"tree": (10, 41, 42, 43), "shrub": (20, 52), "grass": (30, 71, 81),
+             "crop": (40, 82), "built": (50, 21, 22, 23, 24), "bare": (60, 31),
+             "water": (80, 11), "wetland": (90, 95), "other": (70, 100, 12)}
 RUNOFF_FIELDS = (["cn_ii", "cn_amc", "cn_export", "cn_coverage_pct", "rational_c",
                   "rc_coverage_pct"] + [f"lc_pct_{g}" for g in LC_GROUPS]
                  + ["cn_lookup_id", "lc_dataset"])
@@ -76,7 +122,8 @@ def tr55_lookup(condition="fair"):
 def lookup_id(condition, user_path=None):
     if user_path:
         return f"user lookup {user_path}"
-    return f"TR-55 (1986) Table 2-2, {condition} condition, matched to ESA WorldCover (QEHT proxy)"
+    return (f"TR-55 (1986) Table 2-2, {condition} condition, matched to ESA WorldCover or NLCD "
+            "classes (QEHT proxy)")
 
 
 def read_lookup_csv(path, value_name="CN"):

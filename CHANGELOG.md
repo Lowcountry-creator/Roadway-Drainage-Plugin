@@ -3,6 +3,17 @@
 All notable changes to QEHT are recorded here. Versions follow the
 development history of the numerical core and Processing tools.
 
+## [1.3.0-sc.1] South Carolina / US customary fork, 2026-12-30
+Modified copy of QEHT 1.3.0 (see NOTICE.md). The core, the rasters and the package stay in SI.
+### Added
+- **Feet DEMs.** `read_dem` refuses a grid whose CRS is not in metres or whose band declares feet, with the remedy. Prepare DEM has an *Elevation unit of the input DEM* option (metres, international feet, US survey feet; auto reads the file and refuses a feet CRS with no stated unit), converts elevations to metres, refuses a target CRS in feet and offers NAD83(2011) / UTM zone 17N (EPSG:6346).
+- **US customary tables and workbook.** `tables/catchment_characteristics_us.csv` and `tables/time_of_concentration_us.csv` (units row under the header; ft, mi, acres, square miles, inches; stationing in 100-ft stations) and the XLSX workbook in US units with a Units sheet. Pipeline and Export package option, on by default. `core/units_us.py` holds the factors and their sources.
+- **Inputs in US units.** Pipeline: stream threshold in acres. Pipeline and package tool: P2 in inches.
+- **NLCD land cover.** NLCD classes in the TR-55 curve number lookup, the land-cover shares, the sheet-flow n and Kerby N lookups (PROXY matches, labelled). Wetlands get no curve number.
+- `docs/SC_REVIEW.md` (review of units, methods and defaults for South Carolina) and `docs/SC_USAGE.md`.
+### Not changed
+- HTML run report, crossing sheets, review register text, KMZ and the other dialog inputs are still metric.
+
 ## [Unreleased]
 ### Added
 - **Crossing sensitivity: would the size change?** A variant whose area is at least 1.6 times the run's, or at most 1/1.6 of it, is marked `size_change` in the sensitivity table. It is a screening on area alone. The summary names the variants, the review register lists the crossing as medium, and the crossing sheet shows it.

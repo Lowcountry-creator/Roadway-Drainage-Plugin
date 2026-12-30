@@ -39,18 +39,30 @@ TC_FIELDS = [f"tc_{m}_min" for m in METHODS] + [f"tc_{m}_flag" for m in METHODS]
 
 # WorldCover class -> TR-55 (1986) Table 3-1 sheet-flow Manning n (PROXY)
 SHEET_N = {10: 0.40, 20: 0.24, 30: 0.15, 40: 0.06, 50: 0.011, 60: 0.011,
-           70: None, 80: None, 90: None, 95: None, 100: None}
+           70: None, 80: None, 90: None, 95: None, 100: None,
+           # NLCD classes (fork addition): same TR-55 Table 3-1 rows, matched by judgement
+           11: None, 12: None, 21: 0.24, 22: 0.24, 23: 0.011, 24: 0.011, 31: 0.011,
+           41: 0.40, 42: 0.40, 43: 0.40, 52: 0.24, 71: 0.15, 81: 0.24, 82: 0.06}
 SHEET_N_ID = ("PROXY: TR-55 (1986) Table 3-1 matched to WorldCover - tree 0.40 (woods, light "
               "underbrush), shrub 0.24 (dense grasses), grass 0.15 (short grass prairie), crop "
               "0.06 (cultivated, residue <= 20 %), built-up and bare 0.011 (smooth surfaces); "
-              "water, wetland, snow, moss none")
+              "water, wetland, snow, moss none. NLCD: forest 41-43 0.40, shrub 52 and pasture / "
+              "hay 81 and developed open space 21 and low intensity 22 0.24 (dense grasses), "
+              "grassland 71 0.15, crops 82 0.06, developed medium and high 23-24 and barren 31 "
+              "0.011; water, wetland, ice none")
 # WorldCover class -> Kerby (1959) retardance N (PROXY)
 KERBY_N = {10: 0.60, 20: 0.40, 30: 0.40, 40: 0.20, 50: 0.02, 60: 0.10,
-           70: None, 80: None, 90: None, 95: None, 100: None}
+           70: None, 80: None, 90: None, 95: None, 100: None,
+           # NLCD classes (fork addition): Kerby (1959) retardance classes, by judgement
+           11: None, 12: None, 21: 0.40, 22: 0.20, 23: 0.02, 24: 0.02, 31: 0.10,
+           41: 0.60, 42: 0.80, 43: 0.60, 52: 0.40, 71: 0.40, 81: 0.40, 82: 0.20}
 KERBY_N_ID = ("PROXY: Kerby (1959) matched to WorldCover - built-up 0.02 (smooth impervious), "
               "bare 0.10 (smooth bare packed soil), crop 0.20 (poor grass / cultivated rows), "
               "grass and shrub 0.40 (pasture / average grass), tree 0.60 (deciduous forest); "
-              "water, wetland, snow, moss none")
+              "water, wetland, snow, moss none. NLCD: developed medium and high 23-24 0.02, "
+              "barren 31 0.10, developed low 22 and crops 82 0.20, developed open space 21, "
+              "shrub 52, grassland 71 and pasture / hay 81 0.40, deciduous and mixed forest 41, "
+              "43 0.60, evergreen forest 42 0.80 (coniferous forest); water, wetland, ice none")
 CHANNEL_N = 0.035                     # clean natural channel (Chow 1959); editable default
 SHEET_MAX_M = 30.0                    # 100 ft (NEH 630 ch. 15, 2010)
 

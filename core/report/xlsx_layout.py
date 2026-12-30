@@ -129,10 +129,72 @@ def joined(package_path, layout, extra=None):
     return [[v if _ok(v) else None for v in r] for r in rows]
 
 
-def workbook_sheets(package_path, extra=None, register=None, sensitivity=None):
+US_FORMATS = {"ft": "0.0", "ac": "0.00", "mi2": "0.0000", "mi": "0.000", "in/yr": "0.0",
+              "in": "0.00"}
+
+
+def sheet_to_us(sheet, fields):
+    """Convert a Sheet built from an SI layout to US customary units, in place
+    (fork addition, 1.3.0-sc.1): lengths in ft, areas in acres with a square-mile
+    column after the first area, rainfall in inches, USLE K in US units, and a
+    Station column (100-ft stations) after the chainage. `fields` are the field
+    names of the sheet's columns. Coordinates stay in the DEM CRS."""
+    from ..units_us import BY_UNIT, KEEP, convert, station
+    hdr, units, fmts, cols = [], [], [], []           # cols: (source index, function)
+    widths = [] if sheet.widths else None
+    area_done = False
+    for i, f in enumerate(fields):
+        u = (sheet.units[i] if sheet.units else "") or ""
+        key = "km2" if u == "km²" else u
+        spec = BY_UNIT.get(key) if f not in KEEP else None
+        hdr.append(sheet.header[i])
+        units.append(spec[0] if spec else (u + " (DEM CRS)" if f in KEEP and u else u))
+        fmts.append(US_FORMATS.get(spec[0], "0.0000") if spec and sheet.formats[i] else sheet.formats[i])
+        cols.append((i, (lambda v, key=key, f=f: convert(v, key, f))))
+        if widths is not None:
+            widths.append(sheet.widths[i])
+        if f == "chainage_m":
+            hdr.append("Station"); units.append("sta"); fmts.append(None)
+            cols.append((i, station))
+            if widths is not None:
+                widths.append(12)
+        if key == "km2" and not area_done:
+            area_done = True
+            hdr.append(sheet.header[i] + " (sq mi)"); units.append("mi²"); fmts.append("0.0000")
+            cols.append((i, (lambda v: convert(v, "km2") / 640.0
+                             if isinstance(v, (int, float)) else v)))
+            if widths is not None:
+                widths.append(12)
+    sheet.rows = [[fn(r[i]) for i, fn in cols] for r in sheet.rows]
+    sheet.header, sheet.units, sheet.formats, sheet.widths = hdr, units, fmts, widths
+    return sheet
+
+
+US_NOTE = [
+    ["Units", "US customary: ft, mi, acres, square miles, inches. Converted from the SI values of "
+              "the design hydrology package when this workbook was written; nothing was recomputed."],
+    ["Length", "1 ft = 0.3048 m exactly (international foot)."],
+    ["Area", "1 acre = 4046.8564224 m²; 1 mi² = 640 acres."],
+    ["Rainfall", "1 in = 25.4 mm."],
+    ["USLE K", "K (US) = K (SI) / 0.1317 (Foster et al. 1981, J. Soil and Water Conservation "
+               "36(6):355-359; USDA Agriculture Handbook 703, 1997)."],
+    ["Station", "Chainage along the road in 100-ft stations (12+34.56 = 1,234.56 ft)."],
+    ["Coordinates", "Easting and Northing stay in the DEM CRS (metres)."],
+    ["Slopes", "Dimensionless (ft/ft = m/m)."],
+    ["SI record", "The sheets 'Run metadata' and 'Field dictionary', the GeoPackage and the CSVs "
+                  "without the _us suffix are in SI and are the record of the run."],
+]
+
+
+def workbook_sheets(package_path, extra=None, register=None, sensitivity=None, units="si"):
     """The sheets of the QEHT workbook as core.report.xlsx.Sheet objects
-    (five, plus the review register when one is given)."""
+    (five, plus the review register when one is given). units="us" converts
+    the value sheets to US customary units and adds a 'Units' sheet at the end
+    (sheet positions stay as in the SI workbook)."""
     from .xlsx import Sheet
+    if units not in ("si", "us"):
+        raise ValueError("units must be 'si' or 'us'")
+    us = units == "us"
     tabs = dict(gpkg.list_tables(package_path))
     sheets = []
     for name, layout in (("Catchment characteristics", CHARACTERISTICS),
@@ -140,12 +202,16 @@ def workbook_sheets(package_path, extra=None, register=None, sensitivity=None):
         sheets.append(Sheet(name, [h for _, _, h, _, _ in layout], joined(package_path, layout, extra),
                             units=[u for _, _, _, u, _ in layout],
                             formats=[f for *_, f in layout], freeze=(2, 1)))
+        if us:
+            sheet_to_us(sheets[-1], [f for f, *_ in layout])
     cov = gpkg.read_table(package_path, "coverage_check", with_geometry=False) \
         if "coverage_check" in tabs else []
     sheets.append(Sheet("Coverage findings", [h for _, h, _, _ in COVERAGE],
                         [[r.get(f) for f, *_ in COVERAGE] for r in cov],
                         units=[u for _, _, u, _ in COVERAGE], formats=[f for *_, f in COVERAGE],
                         freeze=(2, 0)))
+    if us:
+        sheet_to_us(sheets[-1], [f for f, *_ in COVERAGE])
     if register is not None:
         from ..review.register import REGISTER_FIELDS
         cols = [k for k, _ in REGISTER_FIELDS]
@@ -162,6 +228,8 @@ def workbook_sheets(package_path, extra=None, register=None, sensitivity=None):
                             formats=[None, None, None, "0.000", "0.0", "0", "0.0", None, None, None, "0",
                                      "0.000"],
                             widths=[11, 16, 34, 11, 10, 11, 10, 10, 10, 10, 10, 11], freeze=(2, 1)))
+        if us:
+            sheet_to_us(sheets[-1], cols)
     from ..interop.field_dictionary import METADATA_KEYS
     meaning = dict(METADATA_KEYS)
     md = gpkg.read_table(package_path, "qeht_run_metadata")
@@ -179,12 +247,15 @@ def workbook_sheets(package_path, extra=None, register=None, sensitivity=None):
     sheets.append(Sheet("Field dictionary", [c.replace("_", " ").capitalize() for c in cols],
                         [[r.get(c) for c in cols] for r in fdict],
                         widths=[16, 26, 6, 12, 50, 60, 40], freeze=(1, 2)))
+    if us:
+        sheets.append(Sheet("Units", ["Item", "Note"], US_NOTE, widths=[14, 120], freeze=(1, 0)))
     return sheets
 
 
-def write_workbook(package_path, out_path, extra=None, title="", register=None, sensitivity=None):
+def write_workbook(package_path, out_path, extra=None, title="", register=None, sensitivity=None,
+                   units="si"):
     from .xlsx import write_xlsx
-    return write_xlsx(out_path, workbook_sheets(package_path, extra, register, sensitivity),
+    return write_xlsx(out_path, workbook_sheets(package_path, extra, register, sensitivity, units),
                       title=title)
 
 

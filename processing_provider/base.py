@@ -692,8 +692,8 @@ class QehtAlgorithm(QgsProcessingAlgorithm):
         from qgis.core import (QgsProcessingParameterRasterLayer, QgsProcessingParameterEnum,
                                QgsProcessingParameterFile)
         self.addParameter(QgsProcessingParameterRasterLayer(
-            "LANDCOVER", "Land cover (ESA WorldCover classes; optional, for CN and land-cover "
-            "shares)", optional=True))
+            "LANDCOVER", "Land cover (NLCD or ESA WorldCover classes; optional, for CN and "
+            "land-cover shares)", optional=True))
         self.addParameter(QgsProcessingParameterEnum(
             "CN_CONDITION", "Hydrologic condition for the TR-55 curve numbers",
             options=["fair", "good", "poor"], defaultValue=0))

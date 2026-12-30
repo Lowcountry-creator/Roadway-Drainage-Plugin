@@ -295,6 +295,10 @@ class BuildHeasExchangeAlgorithm(QehtAlgorithm):
         self.addParameter(QgsProcessingParameterNumber(
             "TC_P2", "Time of concentration: 2-yr 24-h rainfall P2 for TR-55 (mm; no default)",
             QgsProcessingParameterNumber.Type.Double, optional=True, minValue=0.0))
+        self.addParameter(QgsProcessingParameterNumber(
+            "TC_P2_IN", "Time of concentration: P2 in inches (replaces the mm value; NOAA Atlas "
+            "14 point value for the site; no default)",
+            QgsProcessingParameterNumber.Type.Double, optional=True, minValue=0.0))
         from qgis.core import QgsProcessingParameterRasterLayer as _RL2, QgsProcessingParameterFile as _PF2
         self.addParameter(_RL2("TC_P2_RASTER", "Time of concentration: P2 raster (mm; mean along "
                                "the flow path; optional)", optional=True))
@@ -886,7 +890,13 @@ class BuildHeasExchangeAlgorithm(QehtAlgorithm):
         except (OSError, ValueError) as e:
             raise QgsProcessingException(str(e))
         p2, p2_src, p2_grid = None, "", None
-        if parameters.get("TC_P2") not in (None, ""):
+        if parameters.get("TC_P2_IN") not in (None, ""):
+            if parameters.get("TC_P2") not in (None, ""):
+                raise QgsProcessingException("Give P2 in mm or in inches, not both.")
+            p2_in = self.parameterAsDouble(parameters, "TC_P2_IN", context)
+            p2 = p2_in * 25.4
+            p2_src = f"user value {p2_in:g} in"
+        elif parameters.get("TC_P2") not in (None, ""):
             p2 = self.parameterAsDouble(parameters, "TC_P2", context)
             p2_src = "user value"
         elif "TC_P2_RASTER" in parameters and \

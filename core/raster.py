@@ -389,6 +389,51 @@ def audit_resampling(array, valid, threshold=0.002, tie_threshold=SLOPED_TIE_THR
     return []
 
 
+FOOT_UNITS = ("ft", "foot", "feet", "us survey foot", "us survey feet", "international foot",
+              "ftus", "us-ft", "foot_us")
+
+
+def linear_unit_m(projection_wkt):
+    """(metres per map unit, unit name) of a projected CRS; (None, "") when the
+    WKT is empty, unreadable or geographic."""
+    if not projection_wkt:
+        return None, ""
+    from osgeo import osr
+    s = osr.SpatialReference()
+    try:
+        if s.ImportFromWkt(projection_wkt) != 0 or not s.IsProjected():
+            return None, ""
+    except RuntimeError:
+        return None, ""
+    return float(s.GetLinearUnits() or 1.0), s.GetLinearUnitsName() or ""
+
+
+def check_metric_grid(projection_wkt, band_unit=""):
+    """Refuse a grid in feet (fork addition, 1.3.0-sc.1).
+
+    Every length, area, slope and time of concentration in QEHT assumes that
+    the grid's map units AND its elevations are metres; nothing in the
+    upstream code checks it. South Carolina lidar DEMs are commonly delivered
+    in State Plane feet with elevations in feet (for example the 2013 SCDNR
+    Beaufort County DEM: State Plane international feet, 5 ft cells, NAVD88
+    feet). Read as metres, a foot grid makes areas 10.76 times too large and
+    lengths 3.28 times too large; horizontal feet with vertical feet leaves
+    slopes right but every Tc wrong. Raises RasterError with the remedy.
+    """
+    f, name = linear_unit_m(projection_wkt)
+    if f is not None and abs(f - 1.0) > 1e-6:
+        raise RasterError(
+            f"The raster's CRS is in '{name}' ({f:.10g} m per unit), not metres. QEHT computes "
+            "in metres. Run 'Prepare DEM for hydrology' first: it reprojects to a metric CRS "
+            "(UTM zone 17N for South Carolina) and converts elevations from feet to metres. "
+            "Results are then reported in US customary units in the *_us tables and workbook.")
+    if (band_unit or "").strip().lower() in FOOT_UNITS:
+        raise RasterError(
+            f"The raster declares its elevations in '{band_unit}', not metres. Run 'Prepare DEM "
+            "for hydrology' with the elevation unit set, so slopes and times of concentration "
+            "are computed on metres.")
+
+
 def read_dem(path, band=1, nodata_override=None):
     """Read a DEM into (array, valid_mask, RasterInfo).
 
@@ -415,6 +460,7 @@ def read_dem(path, band=1, nodata_override=None):
             "north-to-south pixel ordering.")
 
     rb = ds.GetRasterBand(band)
+    check_metric_grid(ds.GetProjection(), rb.GetUnitType())
     array = rb.ReadAsArray().astype(np.float64)
     nodata = rb.GetNoDataValue()
 

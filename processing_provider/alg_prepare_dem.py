@@ -16,7 +16,11 @@ from .base import QehtAlgorithm
 from ..core.conditioning.prepare import prepare_dem, RESAMPLING
 
 CRS_OPTIONS = ["Auto: WGS 84 / UTM zone of the extent centre (UPS near the poles)",
-               "The CRS chosen below (any projected CRS, e.g. a national grid)"]
+               "The CRS chosen below (any projected CRS in metres, e.g. a national grid)",
+               "South Carolina: NAD83(2011) / UTM zone 17N (EPSG:6346)"]
+Z_OPTIONS = ["Auto: read from the file (refused when the CRS is in feet and the file is silent)",
+             "Metres", "International feet (0.3048 m)", "US survey feet (1200/3937 m)"]
+Z_KEYS = ["auto", "metre", "international_foot", "us_survey_foot"]
 
 
 class PrepareDemAlgorithm(QehtAlgorithm):
@@ -46,6 +50,12 @@ class PrepareDemAlgorithm(QehtAlgorithm):
             "<b>If the input already repeats rows or columns</b>, the damage is upstream and "
             "resampling cannot undo it: get the native product (the tiles at their own grid) "
             "and prepare it here.\n\n"
+            "<b>Elevation unit of the input (South Carolina fork):</b> QEHT computes in metres. "
+            "Many US lidar DEMs, including the SCDNR / NOAA Digital Coast county DEMs, are in "
+            "State Plane feet with elevations in feet. Choose the unit given in the product's "
+            "metadata; the output is always in metres, in a metric CRS, and the *_us tables and "
+            "the workbook report feet, acres and square miles. The vertical datum is not "
+            "changed.\n\n"
             "<b>NoData override:</b> a value to treat as NoData in the tiles (e.g. 0 where the "
             "header declares nothing).\n\n"
             "<b>DEM source</b> (e.g. 'FABDEM v1.2') is written to the GeoTIFF tags with the "
@@ -72,6 +82,8 @@ class PrepareDemAlgorithm(QehtAlgorithm):
             "CELL", "Cell size (m; blank = native, converted to metres)",
             QgsProcessingParameterNumber.Type.Double, optional=True, minValue=0.0))
         self.addParameter(QgsProcessingParameterEnum(
+            "Z_UNIT", "Elevation unit of the input DEM", options=Z_OPTIONS, defaultValue=0))
+        self.addParameter(QgsProcessingParameterEnum(
             "RESAMPLING", "Resampling", options=["Bilinear (recommended)", "Cubic"], defaultValue=0))
         self.addParameter(QgsProcessingParameterNumber(
             "NODATA", "Treat this input value as NoData (optional)",
@@ -97,6 +109,8 @@ class PrepareDemAlgorithm(QehtAlgorithm):
         mode = self.parameterAsEnum(parameters, "CRS_MODE", context)
         if mode == 0:
             target = "auto"
+        elif mode == 2:
+            target = 6346
         else:
             crs = self.parameterAsCrs(parameters, "TARGET_CRS", context)
             if not crs.isValid():
@@ -104,6 +118,12 @@ class PrepareDemAlgorithm(QehtAlgorithm):
             if crs.isGeographic():
                 raise QgsProcessingException("The target CRS is geographic; choose a projected, "
                                              "metric CRS (e.g. UTM).")
+            from qgis.core import QgsUnitTypes
+            if crs.mapUnits() != QgsUnitTypes.DistanceMeters:
+                raise QgsProcessingException(
+                    "The target CRS is not in metres. QEHT computes in metres: choose a metric "
+                    "CRS (South Carolina: EPSG:6346 or EPSG:6569). Results are reported in US "
+                    "customary units in the *_us tables and workbook.")
             target = crs.toWkt()
         clip_bounds, clip_crs = None, None
         clip = self.parameterAsSource(parameters, "CLIP", context)
@@ -134,6 +154,8 @@ class PrepareDemAlgorithm(QehtAlgorithm):
                               nodata_override=nodata,
                               source_text=(self.parameterAsString(parameters, "SOURCE", context) or "").strip(),
                               log_path=log_path,
+                              z_unit=Z_KEYS[self.parameterAsEnum(parameters, "Z_UNIT", context)]
+                              if "Z_UNIT" in parameters else "auto",
                               progress=(lambda f: feedback.setProgress(100.0 * f)) if feedback else None)
         except (ValueError, RuntimeError) as e:
             raise QgsProcessingException(str(e))
@@ -149,6 +171,11 @@ class PrepareDemAlgorithm(QehtAlgorithm):
         summary = (f"{oi['cols']} x {oi['rows']} cells of {log['cell_m']:g} m in {log['target_crs']}, "
                    f"{log['resampling']}; input {log['input_crs']} "
                    f"({log['input_cell_m'][0]:.1f} x {log['input_cell_m'][1]:.1f} m)")
+        if log.get("elevation_factor_to_m", 1.0) != 1.0:
+            summary += (f"; elevations converted from {log['input_elevation_unit'].replace('_', ' ')}"
+                        " to metres")
+        feedback.pushInfo(f"Input elevation unit: {log.get('input_elevation_unit')} "
+                          f"({log.get('input_elevation_unit_basis')})")
         feedback.pushInfo(summary)
         feedback.pushInfo(f"Log: {log_path}")
         return {"OUTPUT": out, "LOG": log_path, "SUMMARY": summary}

@@ -890,7 +890,7 @@ def main(in_qgis=False):
                              "RAIN_ZONES": out("rain_zones.gpkg"), "RAIN_ZONE_FIELD": "zone",
                              "RAIN_MAP": out("map.tif"), "RAIN_R_RELATION": 1, "PACKAGE": True,
                              "BURN": True, "RUN_NAME": "full", "NODATA_OVERRIDE": 0,
-                             "TC_P2": 60.0})
+                             "TC_P2_IN": 60.0 / 25.4})     # fork: P2 in inches
     with open(out("settings_edit.json"), "w", encoding="utf-8") as fh:
         _json3.dump(st, fh)
     pf3 = out("pipe_rich")
@@ -944,6 +944,61 @@ def main(in_qgis=False):
           and "files/legend.png" in _zf.ZipFile(kz).namelist()
           and sum(1 for k in xc if k.startswith("A") and k[1:].isdigit() and int(k[1:]) >= 3) == len(cr3),
           f"{kml.count('<Placemark>')} placemarks, {len(xc)} cells")
+    # ---- fork 1.3.0-sc.1: US customary tables, acres threshold, feet DEM -------------
+    import csv as _csvu
+    with open(os.path.join(pf3, "tables", "catchment_characteristics_us.csv"), encoding="utf-8") as fh:
+        usr = list(_csvu.reader(fh))
+    with open(os.path.join(pf3, "tables", "catchment_characteristics.csv"), encoding="utf-8") as fh:
+        sir = list(_csvu.DictReader(fh))
+    uh = usr[0]
+    k_ = next(i for i, r_ in enumerate(sir) if r_["lfp_length_m"] not in ("", None))
+    u_ = usr[2 + k_]
+    check("pipeline: US customary characteristics table (units row, acres, feet) next to the SI one",
+          len(usr) == len(sir) + 2 and usr[1][uh.index("area_ac")] == "ac"
+          and u_[uh.index("outlet_uid")] == sir[k_]["outlet_uid"]
+          and abs(float(u_[uh.index("area_ac")]) / (float(sir[k_]["area_km2"]) * 247.10538146716534) - 1) < 1e-4
+          and abs(float(u_[uh.index("lfp_length_ft")]) * 0.3048 / float(sir[k_]["lfp_length_m"]) - 1) < 1e-4
+          and os.path.exists(os.path.join(pf3, "tables", "time_of_concentration_us.csv"))
+          and xc.get("G2") == "ac" and xc.get("D1") == "Station", str(uh[:8]))
+    check("pipeline: P2 given in inches reaches TR-55 in mm",
+          abs(_json3.loads(md3["tc_params_json"])["p2_mm"] - 60.0) < 1e-9
+          and "in" in _json3.loads(md3["tc_params_json"])["p2_source"])
+    pfa = out("pipe_acres")
+    processing.run("qeht:hydrologypipeline", {
+        "DEM": dem, "ROAD": out("road.gpkg"), "START": 1000.0, "STAGE": 1,
+        "STREAM_ACRES": km2_200 * 247.10538146716534, "RUN_NAME": "acres", "LOAD": False,
+        "OUTPUT": pfa})
+    from osgeo import ogr as _ogru
+    def _n(pth):
+        d_ = _ogru.Open(pth)
+        return d_.GetLayer(0).GetFeatureCount()
+    check("pipeline: stream threshold in acres gives the same candidates as in km2",
+          _n(os.path.join(pfa, "layers", "crossing_candidates.gpkg"))
+          == _n(os.path.join(pf, "layers", "crossing_candidates.gpkg")) > 0)
+    # a State Plane feet DEM with feet elevations: refused raw, prepared to metres
+    from osgeo import gdal as _gu, osr as _osu
+    za, zv, zi = _rd3(dem)
+    ftp = out("dem_sp_ft.tif")
+    dsu = _gu.GetDriverByName("GTiff").Create(ftp, zi.cols, zi.rows, 1, _gu.GDT_Float32)
+    dsu.SetGeoTransform((2050000.0, zi.cell_width / 0.3048, 0.0, 250000.0, 0.0, -zi.cell_height / 0.3048))
+    su = _osu.SpatialReference(); su.ImportFromEPSG(6570)
+    dsu.SetProjection(su.ExportToWkt())
+    dsu.GetRasterBand(1).WriteArray(np.where(zv, za / 0.3048, -9999.0).astype(np.float32))
+    dsu.GetRasterBand(1).SetNoDataValue(-9999.0)
+    dsu = None
+    try:
+        processing.run("qeht:filldepressions", {"DEM": ftp, "OUTPUT": out("ft_fill.tif")})
+        refused = False
+    except Exception as e:                         # noqa: BLE001
+        refused = "not metres" in str(e)
+    check("a DEM in State Plane feet is refused by the routing tools", refused)
+    rp = processing.run("qeht:preparedem", {"DEMS": [ftp], "CRS_MODE": 2, "Z_UNIT": 2,
+                                            "OUTPUT": out("ft_prepared.tif")})
+    pa, pv, pinf2 = _rd3(rp["OUTPUT"])
+    check("prepare DEM: State Plane feet -> NAD83(2011) / UTM 17N, elevations in metres",
+          "UTM zone 17N" in pinf2.projection_wkt
+          and abs(float(np.nanmedian(np.where(pv, pa, np.nan))) / float(np.median(za[zv])) - 1) < 0.02
+          and "converted from international foot" in rp["SUMMARY"], rp["SUMMARY"])
     # ---- 1.2: review register, crossing sheets, fill depressions ----------------------
     import csv as _csv3
     with open(os.path.join(pf3, "tables", "review_register.csv"), encoding="utf-8-sig") as fh:
@@ -1086,7 +1141,7 @@ def main(in_qgis=False):
           "section, P2 recorded",
           n5 == n_fp and n_fp >= len(cr3) - 2 and n_tr >= 1 and all(c["tc_kirpich_flag"] for c in cr3 if c["tc_note"] != "no flow path")
           and len(tcl) - 1 == len(cr3) and "Time of concentration" in rep
-          and md_tc["p2_mm"] == 60.0 and md_tc["sheet_n_lookup"].startswith("PROXY")
+          and abs(md_tc["p2_mm"] - 60.0) < 1e-9 and md_tc["sheet_n_lookup"].startswith("PROXY")
           and all(c["tc_tr55_min"] is not None or "TR-55" in (c["tc_note"] or "") for c in cr3
                   if c["tc_note"] != "no flow path"),
           f"{n5}/{n_fp} with four methods, {n_tr} with TR-55; e.g. "

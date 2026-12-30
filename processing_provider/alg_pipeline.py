@@ -99,6 +99,10 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
             "zone at the native cell size, audit)", defaultValue=False))
         self.addParameter(_ML("DEM_TILES", "DEM tiles to prepare (optional; else the DEM above)",
                               QgsProcessing.SourceType.TypeRaster, optional=True))
+        from .alg_prepare_dem import Z_OPTIONS
+        self.addParameter(QgsProcessingParameterEnum(
+            "PREP_Z_UNIT", "Prepare: elevation unit of the input DEM (feet are converted to "
+            "metres)", options=Z_OPTIONS, defaultValue=0))
         self.addParameter(QgsProcessingParameterBoolean(
             "AUTO_CLIP", "Clip the DEM to the road's contributing area first (large DEMs; needs a "
             "road)", defaultValue=False))
@@ -116,6 +120,10 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
         self.addParameter(QgsProcessingParameterNumber(
             "STREAM_KM2", "Stream threshold (km2)", QgsProcessingParameterNumber.Type.Double,
             defaultValue=1.0, minValue=0.0001))
+        self.addParameter(QgsProcessingParameterNumber(
+            "STREAM_ACRES", "Stream threshold in acres (optional; replaces the km2 value. "
+            "1 km2 = 247.1 acres)", QgsProcessingParameterNumber.Type.Double, optional=True,
+            minValue=0.01))
         self.addParameter(QgsProcessingParameterEnum(
             "FLAT_METHOD", "Flat resolution", options=["Toward lower terrain",
                                                        "Barnes 2014 (recommended)"], defaultValue=1))
@@ -145,6 +153,13 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
         self.addParameter(QgsProcessingParameterNumber(
             "TC_P2", "2-yr 24-h rainfall P2 for the TR-55 time of concentration (mm; optional, "
             "no default)", QgsProcessingParameterNumber.Type.Double, optional=True, minValue=0.0))
+        self.addParameter(QgsProcessingParameterNumber(
+            "TC_P2_IN", "2-yr 24-h rainfall P2 in inches (optional; replaces the mm value. NOAA "
+            "Atlas 14 point value for the site; no default)",
+            QgsProcessingParameterNumber.Type.Double, optional=True, minValue=0.0))
+        self.addParameter(QgsProcessingParameterBoolean(
+            "US_UNITS", "US customary tables (*_us.csv) and workbook (ft, mi, acres, sq mi, in)",
+            defaultValue=True))
         self.addParameter(QgsProcessingParameterBoolean(
             "EROSION", "Erosion indices and RUSLE (LS-only when R, K or C is missing)",
             defaultValue=True))
@@ -262,6 +277,7 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
             tiles = [lyr.source().split("|")[0] for lyr in self.parameterAsLayerList(p, "DEM_TILES", context)] \
                 if p.get("DEM_TILES") else [raw]
             pp = {"DEMS": tiles, "CRS_MODE": 0, "RESAMPLING": 0, "SOURCE": p.get("DEM_SOURCE") or "",
+                  "Z_UNIT": self.parameterAsEnum(p, "PREP_Z_UNIT", context) if "PREP_Z_UNIT" in p else 0,
                   "OUTPUT": R("dem_prepared.tif"), "LOG": R("dem_prepared_log.json")}
             if p.get("NODATA_OVERRIDE") not in (None, ""):
                 pp["NODATA"] = p["NODATA_OVERRIDE"]
@@ -299,9 +315,12 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
             warn("DEM check: " + a)
         cell_area = info.cell_width * info.cell_height
         km2 = self.parameterAsDouble(p, "STREAM_KM2", context) if p.get("STREAM_KM2") not in (None, "") else 1.0
+        if p.get("STREAM_ACRES") not in (None, ""):
+            from ..core.units_us import AC_PER_KM2
+            km2 = self.parameterAsDouble(p, "STREAM_ACRES", context) / AC_PER_KM2
         thr = max(1.0, round(km2 * 1e6 / cell_area))
-        feedback.pushInfo(f"Stream threshold {km2:g} km2 = {thr:,.0f} cells of "
-                          f"{info.cell_width:g} x {info.cell_height:g} m")
+        feedback.pushInfo(f"Stream threshold {km2:g} km2 ({km2 * 247.105381:,.1f} acres) = "
+                          f"{thr:,.0f} cells of {info.cell_width:g} x {info.cell_height:g} m")
         del dem, valid
 
         def route(dem_path, tag):
@@ -515,6 +534,13 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
         from ..core.report.characteristics import write_tc_csv
         outputs["Time of concentration"], _ = write_tc_csv(
             package, os.path.join(d["tables"], "time_of_concentration.csv"))
+        us = self.parameterAsBool(p, "US_UNITS", context) if "US_UNITS" in p else True
+        if us:
+            from ..core.report.characteristics import write_characteristics_us_csv, write_tc_us_csv
+            outputs["Catchment characteristics (US units)"], _ = write_characteristics_us_csv(
+                package, os.path.join(d["tables"], "catchment_characteristics_us.csv"), flat)
+            outputs["Time of concentration (US units)"], _ = write_tc_us_csv(
+                package, os.path.join(d["tables"], "time_of_concentration_us.csv"))
         if os.path.isdir(os.path.join(folder, "quicklooks")):
             outputs["Quicklooks"] = os.path.join(folder, "quicklooks")
         if self.parameterAsBool(p, "EXPORTS", context) if "EXPORTS" in p else True:
@@ -531,7 +557,8 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
                                            relief=relief_quicklook(package))
                 outputs["XLSX"] = write_workbook(package, os.path.join(ex, "design_hydrology.xlsx"),
                                                  extra=flat, title=ttl, register=register,
-                                                 sensitivity=sens_rows)
+                                                 sensitivity=sens_rows,
+                                                 units="us" if us else "si")
             except (OSError, ValueError, RuntimeError) as e:
                 warn(f"Exports failed: {e}")
 

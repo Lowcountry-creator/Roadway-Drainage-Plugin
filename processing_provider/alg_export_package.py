@@ -83,6 +83,9 @@ class ExportPackageAlgorithm(QehtAlgorithm):
         self.addParameter(QgsProcessingParameterString("TITLE", "Title (KMZ document and title "
                                                        "block)", optional=True))
         self.addParameter(QgsProcessingParameterBoolean(
+            "US_UNITS", "XLSX in US customary units (ft, mi, acres, sq mi, in)",
+            defaultValue=True))
+        self.addParameter(QgsProcessingParameterBoolean(
             "RELIEF", "KMZ: include the relief quicklook as a terrain overlay (if present)",
             defaultValue=True))
         self.addParameter(QgsProcessingParameterFileDestination(
@@ -116,7 +119,9 @@ class ExportPackageAlgorithm(QehtAlgorithm):
             from ..core.report.xlsx_layout import write_workbook
             if not xlsx.lower().endswith(".xlsx"):
                 xlsx += ".xlsx"
-            write_workbook(pkg, xlsx, title=title)
+            write_workbook(pkg, xlsx, title=title,
+                           units="us" if (self.parameterAsBool(parameters, "US_UNITS", context)
+                                          if "US_UNITS" in parameters else True) else "si")
             res["XLSX"] = xlsx
             done.append(f"XLSX {xlsx}")
         res["SUMMARY"] = "; ".join(done)
