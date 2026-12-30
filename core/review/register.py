@@ -53,6 +53,8 @@ SENS_AREA_PCT = 25.0        # same cut as unc_switch_pct
 TC_METHODS = ("kirpich", "kerby_kirpich", "scs_lag", "tr55", "bransby_williams")
 
 
+from .. import units_us as _U
+
 def _num(v):
     try:
         f = float(v)
@@ -71,6 +73,38 @@ def cell_size(md):
 def _f(v, nd=1):
     f = _num(v)
     return "–" if f is None else f"{f:,.{nd}f}"
+
+
+def _A(v, nd=3):
+    """Area text in the display units (km² upstream; acres in US mode)."""
+    from .. import units_us as U
+    f = _num(v)
+    if f is None:
+        return "– " + ("ac" if U.is_us() else "km²")
+    return U.tarea(f) if U.is_us() else f"{f:,.{nd}f} km²"
+
+
+def _An(v, nd=3):
+    """Area number without its unit (for 'a, b km²' lists)."""
+    from .. import units_us as U
+    f = _num(v)
+    if f is None:
+        return "–"
+    return U._nice(f * U.AC_PER_KM2) if U.is_us() else f"{f:,.{nd}f}"
+
+
+def _AU():
+    from .. import units_us as U
+    return "ac" if U.is_us() else "km²"
+
+
+def _L(v, nd=1):
+    """Length text in the display units (m upstream; ft in US mode)."""
+    from .. import units_us as U
+    f = _num(v)
+    if f is None:
+        return "– " + ("ft" if U.is_us() else "m")
+    return f"{f * U.FT_PER_M:,.{nd}f} ft" if U.is_us() else f"{f:,.{nd}f} m"
 
 
 def build_register(package_path, extra=None, depressions=None, near_m=100.0, vertical_step_m=None):
@@ -113,11 +147,11 @@ def build_register(package_path, extra=None, depressions=None, near_m=100.0, ver
         if k.get("truncated"):
             add("high", "catchment", uid, ch, "Catchment is cut off by the DEM edge or NoData",
                 f"{int(k.get('truncated_cells') or 0):,} catchment cells on the edge; area "
-                f"{_f(k.get('area_km2'), 3)} km²",
+                f"{_A(k.get('area_km2'))}",
                 "Extend the DEM upstream (or fill the NoData) and re-run; the area is a lower bound.")
         if k.get("clip_edge"):
             add("high", "catchment", uid, ch, "Catchment touches the edge of the automatic clip",
-                f"area {_f(k.get('area_km2'), 3)} km²",
+                f"area {_A(k.get('area_km2'))}",
                 "Re-run with a larger clip buffer or without clipping.")
         v = flat.get(uid) or {}
         all_rows = sens.get(uid) or []
@@ -125,43 +159,43 @@ def build_register(package_path, extra=None, depressions=None, near_m=100.0, ver
             # QEHT put it at a sag or a flat stretch, not on a stream: no channel is expected here
             add("info", "flat routing", uid, ch,
                 "A proposed crossing has a channel under one flat method only",
-                f"area Barnes {_f(v.get('area_barnes_km2'), 3)} km², toward-lower "
-                f"{_f(v.get('area_toward_km2'), 3)} km²",
+                f"area Barnes {_A(v.get('area_barnes_km2'))}, toward-lower "
+                f"{_A(v.get('area_toward_km2'))}",
                 "Consider it when adopting or deleting the proposed crossing.")
         elif v.get("flat_moved"):
             went = next((channel_note(r) for r in all_rows if r.get("factor") == "flat method"), "")
             add("high", "flat routing", uid, ch,
                 "The channel at this crossing runs elsewhere under the other flat method",
-                f"area Barnes {_f(v.get('area_barnes_km2'), 3)} km², toward-lower "
-                f"{_f(v.get('area_toward_km2'), 3)} km²; flat share of catchment "
+                f"area Barnes {_A(v.get('area_barnes_km2'))}, toward-lower "
+                f"{_A(v.get('area_toward_km2'))}; flat share of catchment "
                 f"{_f(v.get('flat_catch_share_pct'))} %" + (f"; {went}" if went else ""),
                 "Confirm the channel position on mapped drainage, imagery or on site.")
         elif v.get("flat_sensitive"):
             add("medium", "flat routing", uid, ch,
                 "Contributing area depends on how flats are routed",
                 f"area changes {_f(v.get('flat_sensitivity_pct'))} % between methods "
-                f"(Barnes {_f(v.get('area_barnes_km2'), 3)}, toward-lower "
-                f"{_f(v.get('area_toward_km2'), 3)} km²)",
+                f"(Barnes {_An(v.get('area_barnes_km2'))}, toward-lower "
+                f"{_An(v.get('area_toward_km2'))} {_AU()})",
                 "Verify the catchment boundary against mapped drainage or on site.")
         sw, lost = _num(c.get("unc_switch_pct")), _num(c.get("unc_lost_pct"))
         if (sw or 0) > 0 or (lost or 0) > 0:
             add("medium", "DEM uncertainty", uid, ch,
                 "Area is unstable under DEM vertical error",
                 f"area moved >25 % in {_f(sw)} % of realisations, stream lost in {_f(lost)} %"
-                + (f"; P10–P90 {_f(c.get('unc_area_p10'), 3)}–{_f(c.get('unc_area_p90'), 3)} km²"
+                + (f"; P10–P90 {_An(c.get('unc_area_p10'))}–{_An(c.get('unc_area_p90'))} {_AU()}"
                    if _num(c.get("unc_area_p10")) is not None else ""),
                 "Treat the area as a range; check the divide on a better DEM or on site.")
         if c.get("map_agrees") == 0:
             add("medium", "mapped drainage", uid, ch,
                 "Outlet is not on a mapped waterway",
-                f"nearest mapped waterway {_f(c.get('map_river_dist_m'), 0)} m"
+                f"nearest mapped waterway {_L(c.get('map_river_dist_m'), 0)}"
                 + (f" ({c.get('map_river_name')})" if c.get("map_river_name") else "")
                 + (f"; {c.get('map_note')}" if c.get("map_note") else ""),
                 "Check whether the DEM channel or the map is right at this crossing.")
         snap = _num(c.get("snap_dist_m"))
         if snap is not None and cell and snap > 2.5 * cell:
             add("low", "outlet", uid, ch, "Outlet snapped far from the input point",
-                f"{snap:,.0f} m ({snap / cell:.1f} cells)",
+                f"{_L(snap, 0)} ({snap / cell:.1f} cells)",
                 "Check that the snapped outlet is on the intended channel.")
         have = [m for m in TC_METHODS if _num(c.get(f"tc_{m}_min")) is not None]
         outside = [m for m in have if str(c.get(f"tc_{m}_flag") or "").lower().startswith("outside")]
@@ -172,8 +206,8 @@ def build_register(package_path, extra=None, depressions=None, near_m=100.0, ver
                 "Choose Tc with care; compare with a velocity-based estimate.")
         if fp.get("lfp_nonmonotonic"):
             add("low", "flow path", uid, ch, "Longest flow path rises along its length",
-                f"drop along path {_f(fp.get('lfp_drop_m'))} m vs head–outlet "
-                f"{_f((_num(fp.get('lfp_z_head_m')) or 0) - (_num(fp.get('lfp_z_outlet_m')) or 0))} m",
+                f"drop along path {_L(fp.get('lfp_drop_m'))} vs head–outlet "
+                f"{_L((_num(fp.get('lfp_z_head_m')) or 0) - (_num(fp.get('lfp_z_outlet_m')) or 0))}",
                 "Use the 10–85 slope; check the path over filled ground.")
         if md.get("soil_dataset") and k and _num(k.get("usle_k")) is None:
             add("low", "soil", uid, ch, "The soil source gave no USLE K for this catchment",
@@ -223,11 +257,12 @@ def build_register(package_path, extra=None, depressions=None, near_m=100.0, ver
         sev = "high" if d["flag"] == "deep_at_road" and far and not one_step else "medium"
         add(sev, "fill", d.get("nearest_uid") if not far else "", d.get("chainage_m"),
             "Deep fill against the road" if d["flag"] == "deep_at_road" else "Deep fill near the road",
-            f"depression {d['dep_id']}: max {d['max_depth_m']:.2f} m, {d['area_m2']:,.0f} m², "
-            f"{d['volume_m3']:,.0f} m³, {_f(d.get('dist_road_m'), 0)} m from the centreline"
+            f"depression {d['dep_id']}: max {_U.tlen(d['max_depth_m'], '.2f')}, "
+            f"{_U.tarea_m2(d['area_m2'])}, "
+            f"{_U.tvol(d['volume_m3'])}, {_L(d.get('dist_road_m'), 0)} from the centreline"
             + ("" if d.get("nearest_uid") is None else
-               f"; nearest crossing {d['nearest_uid']} at {_f(d.get('nearest_ch_dist_m'), 0)} m")
-            + (f"; no deeper than one {vertical_step_m:g} m step of the DEM" if one_step else ""),
+               f"; nearest crossing {d['nearest_uid']} at {_L(d.get('nearest_ch_dist_m'), 0)}")
+            + (f"; no deeper than one {_U.tlen(vertical_step_m, 'g')} step of the DEM" if one_step else ""),
             "Check for a culvert the DEM does not show or a missing one; burn it in if it exists."
             if far else "Check that the nearby crossing drains this depression.")
 

@@ -43,6 +43,7 @@ variants that would change the size.
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as U
 import math
 
 import numpy as np
@@ -296,9 +297,9 @@ def channel_note(row):
     if not (row.get("outlet_moved") or row.get("outlet_lost")):
         return ""
     if row.get("channel_dist_m") is None:
-        return f"no channel within {CHANNEL_SEARCH_M:g} m" if "channel_dist_m" in row else ""
-    return (f"closest matching channel {row['channel_dist_m']:,.0f} m from the outlet, "
-            f"{row['channel_area_km2']:,.3f} km²")
+        return f"no channel within {U.tlen(CHANNEL_SEARCH_M, 'g')}" if "channel_dist_m" in row else ""
+    return (f"closest matching channel {U.tlen(row['channel_dist_m'], ',.0f')} from the outlet, "
+            f"{U.tarea(row['channel_area_km2'], ',.3f')}")
 
 
 def by_uid(rows):

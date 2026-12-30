@@ -161,23 +161,23 @@ def test_prepare(tmp):
 def test_nlcd():
     print("NLCD land cover")
     lut = tr55_lookup("fair")
-    check("NLCD classes have TR-55 curve numbers; wetlands and ice have none",
-          all(c in lut for c in NLCD_CLASSES if c != 12) and 90 not in lut and 95 not in lut
-          and 12 not in lut)
+    check("NLCD classes have TR-55 curve numbers; wetlands 98 (user decision); ice none",
+          all(c in lut for c in NLCD_CLASSES if c != 12) and lut[90] == (98, 98, 98, 98)
+          and lut[95] == (98, 98, 98, 98) and 12 not in lut)
     check("TR-55 Table 2-2 values: 1/4 acre, 1/8 acre, commercial, woods fair, open space good",
           lut[22] == (61, 75, 83, 87) and lut[23] == (77, 85, 90, 92) and lut[24] == (89, 92, 94, 95)
           and lut[41] == (36, 60, 73, 79) and tr55_lookup("good")[21] == (39, 61, 74, 80))
     cls = np.array([[41, 22, 90], [82, 24, 11]])
     hsg = np.array([[1, 2, 4], [14, 3, 2]])
     cn = value_grid(cls, hsg, lut)
-    check("per-cell CN: woods A 36, 1/4 acre B 75, wetland none, crops on dual group as D 89",
-          cn[0, 0] == 36 and cn[0, 1] == 75 and np.isnan(cn[0, 2]) and cn[1, 0] == 89
+    check("per-cell CN: woods A 36, 1/4 acre B 75, wetland 98, crops on dual group as D 89",
+          cn[0, 0] == 36 and cn[0, 1] == 75 and cn[0, 2] == 98 and cn[1, 0] == 89
           and cn[1, 1] == 94 and cn[1, 2] == 100)
     b = runoff_block(np.ones((2, 3), bool), cls, cn)
     check("land-cover shares from NLCD codes",
           close(b["lc_pct_tree"], 100 / 6) and close(b["lc_pct_built"], 200 / 6)
           and close(b["lc_pct_wetland"], 100 / 6) and close(b["lc_pct_water"], 100 / 6)
-          and close(b["cn_coverage_pct"], 500 / 6))
+          and close(b["cn_coverage_pct"], 100.0))
     codes = [c for g in LC_GROUPS.values() for c in g]
     check("no class code is in two groups", len(codes) == len(set(codes)))
     check("sheet-flow n and Kerby N for NLCD; none on water and wetland",
@@ -237,8 +237,41 @@ def test_tables(tmp):
           read_xlsx_cells(si, 1)["F2"] == "km²" and len(CHARACTERISTICS) > 40)
 
 
+def test_display_mode():
+    """Fork 1.3.0-sc.2: the display-unit switch (QEHT_UNITS) and its text helpers."""
+    print("\nDisplay mode (US default, SI for the upstream suites)")
+    from ..core.report import kmz
+    from ..core.runoff.curve_number import tr55_lookup
+    check("the test package runs in SI mode", U.mode() == "si" and not U.is_us())
+    check("SI text is the upstream text", U.tlen(12.0) == "12 m" and U.scale_bar(260.0)[1] == "200 m"
+          and U.us_text("moved 3.2 m") == "moved 3.2 m" and kmz.fmt(1.5, 3, "km²") == "1.5 km²")
+    try:
+        U.set_mode("us")
+        check("lengths in feet, long lengths in miles", U.tlen(100.0) == "328 ft"
+              and U.tlen_long(1609.344).endswith("mi"), f"{U.tlen(100.0)} | {U.tlen_long(1609.344)}")
+        check("areas in acres, with square miles from 640 ac up",
+              U.tarea(0.1).endswith(" ac") and "mi²" in U.tarea(10.0), f"{U.tarea(0.1)} | {U.tarea(10.0)}")
+        bar_m, label = U.scale_bar(260.0)
+        check("scale bar is a round number of feet", label == "500 ft" and close(bar_m, 152.4), label)
+        check("stationing replaces chainage", U.chain(304.8) == "10+00.00" and kmz.chainage(304.8) == "10+00.00")
+        check("KMZ values convert by unit", kmz.fmt(1.0, 3, "km²") == "247.1 ac"
+              and kmz.fmt(1000.0, 0, "m") == "3,281 ft" and kmz.fmt(0.01, 4, "m/m") == "0.01 ft/ft",
+              f"{kmz.fmt(1.0, 3, 'km²')} | {kmz.fmt(1000.0, 0, 'm')} | {kmz.fmt(0.01, 4, 'm/m')}")
+        check("dialog label and factor: km2 -> acres, mm -> in, m -> ft",
+              U.us_param("X", "Stream threshold (km2)") == ("Stream threshold (acres)", 1.0 / U.AC_PER_KM2)
+              and close(U.us_param("X", "Depth (mm)")[1], 25.4) and close(U.us_param("X", "Width (m)")[1], 0.3048))
+        check("log filter", U.us_text("cells of 5 x 5 m, A=0.5 km2")
+              == "cells of 16.4 x 16.4 ft, A=124 ac", U.us_text("cells of 5 x 5 m, A=0.5 km2"))
+    finally:
+        U.set_mode("si")
+    lut = tr55_lookup("fair")
+    check("wetlands (NLCD and WorldCover 90, 95) are CN 98 in every soil group",
+          all(tuple(lut[k]) == (98, 98, 98, 98) for k in (90, 95)), str(lut[90]))
+
+
 def main(argv=None):
     tmp = tempfile.mkdtemp(prefix="qeht_us_")
+    test_display_mode()
     test_factors()
     test_guard(tmp)
     test_prepare(tmp)

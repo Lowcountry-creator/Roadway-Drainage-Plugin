@@ -210,6 +210,17 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
         for key in ("OUTPUT", "CROSSINGS", "STAGE"):
             if parameters.get(key) not in (None, "") and key in parameters:
                 p[key] = parameters[key]
+        # Numbers are saved as typed, with the display units of that run (fork
+        # 1.3.0-sc.2; files without the key are SI). Convert them to this session's.
+        from ..core import units_us as U
+        saved_units = saved.get("units", "si")
+        if saved_units != U.mode():
+            for k, v in list(p.items()):
+                f = self.us_factor(k)
+                if f and isinstance(v, (int, float)) and not isinstance(v, bool):
+                    p[k] = v / f if U.is_us() else v * f
+            feedback.pushInfo(f"Settings were saved in {saved_units.upper()} units; "
+                              f"numbers converted to {U.mode().upper()}.")
         p["SETTINGS"] = ""
         feedback.pushInfo(f"Parameters from {path} (saved by QEHT {saved.get('qeht_version', '?')}).")
         return {k: v for k, v in p.items() if self.parameterDefinition(k) is not None}
@@ -314,12 +325,12 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
         for a in audit:
             warn("DEM check: " + a)
         cell_area = info.cell_width * info.cell_height
-        km2 = self.parameterAsDouble(p, "STREAM_KM2", context) if p.get("STREAM_KM2") not in (None, "") else 1.0
+        km2 = self.parameterAsDouble(p, "STREAM_KM2", context) if p.get("STREAM_KM2") not in (None, "") else self.si_default("STREAM_KM2")
         if p.get("STREAM_ACRES") not in (None, ""):
             from ..core.units_us import AC_PER_KM2
             km2 = self.parameterAsDouble(p, "STREAM_ACRES", context) / AC_PER_KM2
         thr = max(1.0, round(km2 * 1e6 / cell_area))
-        feedback.pushInfo(f"Stream threshold {km2:g} km2 ({km2 * 247.105381:,.1f} acres) = "
+        feedback.pushInfo(f"Stream threshold {km2 * 247.105381:,.1f} acres = "
                           f"{thr:,.0f} cells of {info.cell_width:g} x {info.cell_height:g} m")
         del dem, valid
 
@@ -631,8 +642,9 @@ class HydrologyPipelineAlgorithm(QehtAlgorithm):
             rec[k] = text
         rec["OUTPUT"] = folder
         with open(path, "w", encoding="utf-8") as f:
+            from ..core import units_us as U
             json.dump({"qeht_version": plugin_version(), "algorithm": "qeht:hydrologypipeline",
-                       "parameters": rec}, f, indent=1, sort_keys=True)
+                       "units": U.mode(), "parameters": rec}, f, indent=1, sort_keys=True)
 
     def _load(self, context, p, items):
         if "LOAD" in p and not self.parameterAsBool(p, "LOAD", context):

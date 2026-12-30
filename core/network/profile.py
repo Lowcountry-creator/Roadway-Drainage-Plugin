@@ -33,6 +33,8 @@ import math
 
 import numpy as np
 
+from .. import units_us as U
+
 PROFILE_FIELDS = [
     ("align_name", "text"), ("chainage_m", "real"), ("x", "real"), ("y", "real"),
     ("z_dem_m", "real"), ("z_fill_m", "real"), ("pond_depth_m", "real"),
@@ -192,12 +194,16 @@ def profile_summary(rows):
     z = [r["z_dem_m"] for r in rows if r["z_dem_m"] is not None]
     n_st = sum(r["stream"] for r in rows)
     pond = [r["pond_depth_m"] for r in rows if r["pond_depth_m"]]
-    txt = (f"{len(rows)} stations, ch {rows[0]['chainage_m']:,.0f} - {rows[-1]['chainage_m']:,.0f} m; "
-           f"{n_st} stream crossing(s)")
+    if U.is_us():
+        txt = (f"{len(rows)} stations, Sta {U.station(rows[0]['chainage_m'])} - "
+               f"{U.station(rows[-1]['chainage_m'])}; {n_st} stream crossing(s)")
+    else:
+        txt = (f"{len(rows)} stations, ch {rows[0]['chainage_m']:,.0f} - {rows[-1]['chainage_m']:,.0f} m; "
+               f"{n_st} stream crossing(s)")
     if z:
-        txt += f"; ground {min(z):,.1f} - {max(z):,.1f} m"
+        txt += f"; ground {U.disp(min(z), 'm'):,.1f} - {U.tlen(max(z), ',.1f')}"
     if pond:
-        txt += f"; {len(pond)} station(s) in filled depressions (max {max(pond):.2f} m)"
+        txt += f"; {len(pond)} station(s) in filled depressions (max {U.tlen(max(pond), '.2f')})"
     return txt
 
 
@@ -212,9 +218,11 @@ def profile_chart(path, rows, title="Alignment ground profile", max_labels=12):
         import matplotlib.pyplot as plt
     except Exception:
         return False
-    ch = np.array([r["chainage_m"] for r in rows]) / 1000.0
-    z = np.array([np.nan if r["z_dem_m"] is None else r["z_dem_m"] for r in rows])
-    zf = np.array([np.nan if r["z_fill_m"] is None else r["z_fill_m"] for r in rows])
+    us = U.is_us()
+    kx, kz = (U.FT_PER_M / 100.0, U.FT_PER_M) if us else (1.0 / 1000.0, 1.0)   # stations of 100 ft, or km
+    ch = np.array([r["chainage_m"] for r in rows]) * kx
+    z = np.array([np.nan if r["z_dem_m"] is None else r["z_dem_m"] for r in rows]) * kz
+    zf = np.array([np.nan if r["z_fill_m"] is None else r["z_fill_m"] for r in rows]) * kz
     fig, ax = plt.subplots(figsize=(11, 4))
     ax.plot(ch, z, color="#5b4636", lw=1.2, label="DEM ground")
     if np.isfinite(zf).any():
@@ -227,12 +235,12 @@ def profile_chart(path, rows, title="Alignment ground profile", max_labels=12):
         # label only the largest crossings, so the chart stays readable
         idx = sorted(sorted(idx, key=lambda i: -rows[i]["acc_km2"])[:max_labels])
         for n, i in enumerate(idx):
-            a = rows[i]["acc_km2"]
+            a = U.disp(rows[i]["acc_km2"], "km2")
             if True:
-                ax.annotate((f"{a:.0f}" if a >= 10 else f"{a:.2g}") + " km²", (ch[i], z[i]), textcoords="offset points",
+                ax.annotate((f"{a:,.0f}" if a >= 10 else f"{a:.2g}") + (" ac" if us else " km²"), (ch[i], z[i]), textcoords="offset points",
                             xytext=(0, -14 - 10 * (n % 2)), ha="center", fontsize=7, color="#1f78b4")
-    ax.set_xlabel("Chainage (km)")
-    ax.set_ylabel("Elevation (m)")
+    ax.set_xlabel("Station (100 ft)" if us else "Chainage (km)")
+    ax.set_ylabel("Elevation (ft)" if us else "Elevation (m)")
     ax.set_title(title)
     ax.grid(alpha=0.3)
     ax.legend(loc="best", fontsize=8)

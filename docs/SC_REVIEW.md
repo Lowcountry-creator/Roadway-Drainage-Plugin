@@ -10,15 +10,20 @@ with it.
 | Item | Grade | Color |
 |---|---|---|
 | Upstream 1.3.0 used as-is in SC | **C** | Yellow |
-| This fork (1.3.0-sc.1) | **B** | Yellow |
+| This fork, first round (1.3.0-sc.1) | **B** | Yellow |
+| This fork, second round (1.3.0-sc.2) | **B** | Yellow |
 
 Why C as-is: the terrain engine is sound and well tested (845 checks pass here), but the plugin
 assumes metres everywhere without checking, reports only SI, and its land-cover defaults are for a
 global dataset. A State Plane feet DEM runs without an error and gives wrong areas and times.
 
-Why the fork is B and not A: tables and the workbook are now US customary and the feet problem is
-closed, but the HTML run report, crossing sheets, KMZ and most dialog inputs are still metric
-(section 6), and wetland curve numbers and tidal tailwater are still the engineer's call.
+Why 1.3.0-sc.1 was B and not A: tables and the workbook were US customary and the feet problem
+was closed, but the HTML run report, crossing sheets, KMZ and most dialog inputs were still metric.
+
+Why 1.3.0-sc.2 is still B: everything a person types or reads is now US customary (section 6
+lists the few exceptions), and wetlands have a curve number. What holds it at B is outside the
+units work: it has not been run on a real SC lidar DEM or loaded in the QGIS desktop, the NLCD
+class match is a proxy, and tidal tailwater is outside the tool.
 
 ## 1. What the plugin does and does not do
 
@@ -60,7 +65,7 @@ Lowcountry elevations. It matters for State Plane coordinates, which GDAL handle
 |---|---|---|---|
 | M1 | CN and sheet-flow n defaults are keyed to ESA WorldCover classes. US practice uses NLCD. Feeding NLCD into the upstream lookups gives no CN except on wetlands codes. | High | NLCD classes added to the CN (TR-55 1986 Table 2-2), sheet-flow n (TR-55 Table 3-1) and Kerby N lookups. The class match is a PROXY by judgement and is labelled so in the outputs. |
 | M2 | WorldCover "built-up" maps to commercial, 85 % impervious (CN 89 to 95) for all development. | Medium | With NLCD, classes 21 to 24 map to open space, 1/4 acre, 1/8 acre and commercial. Still a proxy: use a site CN lookup CSV for design. |
-| M3 | Wetlands get no CN (no TR-55 cover). In the Lowcountry wetlands are a large share of most catchments, so the composite CN covers only the uplands. | High | Not changed: no value invented. Read `cn_coverage_pct` and `lc_pct_wetland`. Set NLCD 90 and 95 in a lookup CSV per the reviewing agency. Wetland CN practice for your jurisdiction: UNVERIFIED. |
+| M3 | Wetlands get no CN (no TR-55 cover). In the Lowcountry wetlands are a large share of most catchments, so the composite CN covers only the uplands. | High | 1.3.0-sc.2: wetlands (NLCD 90 and 95, same codes in WorldCover) are CN 98 in every soil group, by decision of the project engineer (2026-12-30). This is not a TR-55 Table 2-2 cover; the lookup labels it "user decision". It treats wetlands as saturated or ponded, like open water, which is the conservative side for peak flow. It also raises AMC I and III conversions little, since 98 is near the cap. Agency acceptance of CN 98 for wetlands: UNVERIFIED. A lookup CSV still overrides it. |
 | M4 | Dual soil groups (A/D, B/D, C/D) are taken as D. | None | Appropriate for undrained Lowcountry soils (NEH 630 Ch. 7, 2009: second letter is the undrained condition). Check drained sites. |
 | M5 | Kirpich validity: slopes 3 to 10 %. Lowcountry flow paths are often under 0.5 %, so Kirpich is flagged "outside" on nearly every crossing. Example: 3,000 ft at 0.1 % gives 53 min. | Medium | No change. Use the TR-55 segmental value or the SCS lag, and check against the agency minimum Tc. |
 | M6 | Bransby-Williams is not a US method. | Low | Ignore that column. |
@@ -89,10 +94,10 @@ Verify each against the current agency document before design use.
 
 | Default | Value | Recommendation |
 |---|---|---|
-| Stream threshold | 1 km² (247 ac, 0.39 mi²) | Far too coarse for cross drains. Start at 10 to 25 ac on lidar and tighten until the streams match the mapped ditches. This is judgement, not an agency value. |
+| Stream threshold | 1 km² (247 ac, 0.39 mi²) | Far too coarse for cross drains. Start at 10 to 25 ac on lidar and tighten until the streams match the mapped ditches. This is judgement, not an agency value. 1.3.0-sc.2: the dialog default is 25 ac. |
 | CN condition | fair | Per site. |
 | Antecedent moisture | II | III where the Southern Lowcountry manual governs (verify, section 4). |
-| Sheet-flow cap (segments) | 100 m | 30.48 m (100 ft). |
+| Sheet-flow cap (segments) | 100 m | 30.48 m (100 ft). 1.3.0-sc.2: the default is 100 ft. |
 | P2 | none | NOAA Atlas 14 point value in inches. 4.5 in for Beaufort County per the draft table above (114.3 mm). |
 | Clip buffer | 2,000 m (6,562 ft) | Fine. |
 | Floodplain width indicator | crossings of 10 km² (3.86 mi²) and up | Fine. Indicator only. |
@@ -100,19 +105,42 @@ Verify each against the current agency document before design use.
 | Fill review depths | 0.5 m and 1.0 m (1.64 and 3.28 ft) | Consider 0.3 m and 0.6 m in flat terrain. Judgement. |
 | Channel n | 0.035 | Per site. |
 
-## 6. Not done in this fork
+## 6. Units in 1.3.0-sc.2: what is US customary and what is not
 
-Stronger alternative if this becomes a production tool: a display-units layer on every Processing
-parameter and report, so nothing metric reaches the screen. That is roughly 55 dialog inputs and
-four report writers, and it should be done with the upstream author so the two do not diverge.
+Display units (a term used here for the units a person types and reads, as opposed to the units
+the calculation and the files use) are US customary by default. The switch is the environment
+variable `QEHT_UNITS`: `us` (default) or `si` (the upstream behaviour, used by the upstream tests).
 
-Still metric after this fork:
+US customary in 1.3.0-sc.2:
 
-1. HTML run report, crossing review sheets, review register text, KMZ (including kilometre posts).
-2. Dialog inputs other than stream threshold, P2 and elevation unit (buffers, spacings, depths).
-3. The GeoPackage, its field names and the SI CSVs (kept as the record by design).
-4. Tc validity flag text and `tc_basis_json`.
-5. Erosion land-cover lookups (C and P) are WorldCover only. Give a C raster for NLCD work.
+1. Every numeric dialog input of all 28 tools: label, default and limits. The typed value is
+   converted to SI before the calculation. Lengths in ft, areas in acres, depths in inches,
+   density in lb/ft³, K and R in US RUSLE units (factors 0.1317 and 17.02, Foster et al. 1981).
+2. HTML run report, crossing review sheets, review register text, change report, alignment profile
+   chart: ft, mi, acres (with mi² from 640 ac up), inches, 100-ft stationing, scale bars in ft or mi.
+3. KMZ: balloons in US units, station posts every 1,000 ft in place of kilometre posts.
+4. Tables `*_us.csv` and the workbook (since 1.3.0-sc.1).
+5. Processing log lines, through a text filter (a pattern search that rewrites "12 m" as "39.4 ft"
+   in a finished sentence). It is less exact than the items above; a metric value in an unusual
+   sentence can slip through.
+
+Still metric, by design or not done:
+
+1. The calculation core, the rasters, the GeoPackage with its field names, and the CSVs without
+   `_us`. These are the record of the run and the exchange format (schema `qeht-heas-1`), and
+   keeping them SI keeps the 845 upstream checks and the golden fixture valid. A prepared DEM is
+   therefore stored in metres.
+2. Raster and field inputs: a P2 raster is read in mm, R and K rasters and the soil K field in SI
+   RUSLE units, a DEM in metres (Prepare DEM converts feet). Only typed numbers are converted.
+3. `tables/review_register.csv`, `tables/coverage_check.csv` and the other SI tables: column names
+   keep `_m` and `_km2`. The finding and evidence text inside them is in US units.
+4. JSON blocks in the package metadata (`tc_params_json`, `tc_basis_json` and similar).
+5. Error messages raised by the core (for example a range check), the tool help panels, the
+   bundled user guide (`help/`), `DOCUMENTATION.md` and the upstream README body.
+6. Erosion land-cover lookups (C and P) are WorldCover only. Give a C raster for NLCD work.
+
+Settings files record their units. A `settings.json` saved in one mode is converted when it is
+re-run in the other; files from upstream or 1.3.0-sc.1 are read as SI.
 
 ## 7. License and attribution
 
@@ -123,11 +151,18 @@ DOI are kept. `NOTICE.md` lists the changed files and the date, as GPL v2 sectio
 
 ## 8. Verification
 
-| Suite | Upstream baseline | This fork |
-|---|---|---|
-| Pure suites (NumPy + GDAL 3.8.4) | 845 pass | 882 pass (845 + 37 new in `tests/test_us_units.py`) |
-| QGIS smoke (QGIS 3.34.4) | not run before changes | 100 pass, 0 fail |
-| QGIS end-to-end (QGIS 3.34.4) | not run before changes | 26 pass, 0 fail |
+| Suite | Upstream baseline | 1.3.0-sc.1 | 1.3.0-sc.2 |
+|---|---|---|---|
+| Pure suites, SI mode (NumPy + GDAL 3.8.4) | 845 pass | 882 pass | 892 pass |
+| QGIS smoke, SI mode (QGIS 3.34.4) | not run | 100 pass, 0 fail | 100 pass, 0 fail |
+| QGIS end-to-end, SI mode (QGIS 3.34.4) | not run | 26 pass, 0 fail | 26 pass, 0 fail |
+| QGIS US-units run (`tests/qgis_us.py`) | n/a | n/a | 21 pass, 0 fail |
+
+The US-units run does the pipeline twice on the synthetic site, once in SI and once in US mode
+with the same inputs typed in acres, feet and inches. It checks that both packages hold the same
+numbers, that a US settings file re-run in SI mode reproduces the package, and that the visible
+text of the HTML report, the crossing sheets and the KMZ holds no metric quantity. Two upstream
+checks in `tests/test_runoff.py` were changed for the wetland CN of 98.
 
 Not tested: a real SC lidar DEM, QGIS 3.44 or 4.x (the upstream CI matrix), and the plugin loaded
 in the QGIS desktop interface.

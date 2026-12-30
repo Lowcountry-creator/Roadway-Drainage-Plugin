@@ -3,6 +3,16 @@
 All notable changes to QEHT are recorded here. Versions follow the
 development history of the numerical core and Processing tools.
 
+## [1.3.0-sc.2] US customary display units everywhere, 2026-12-30
+### Added
+- **Display units.** Everything typed or read is US customary by default: all numeric dialog inputs (label, default, limits), the HTML run report, crossing sheets, review register text, change report, alignment profile chart, KMZ (station posts every 1,000 ft) and the Processing log. Environment variable `QEHT_UNITS=si` restores the upstream metric dialogs and text. The core, the rasters, the package and the CSVs without `_us` stay in SI.
+- Dialog defaults in US mode: stream threshold 25 acres, sheet-flow cap 100 ft; the others are the upstream defaults converted and rounded to three figures.
+- `settings.json` records its units and is converted when re-run in the other mode.
+- `tests/qgis_us.py`: the pipeline in both modes gives the same package, and the US run's report, sheets and KMZ hold no metric quantity.
+### Changed
+- **Wetlands are CN 98** in every soil group (NLCD and WorldCover classes 90 and 95), by project decision. Not a TR-55 cover; labelled as a user decision in the lookup. `cn_coverage_pct` now includes wetlands.
+- The separate "Stream threshold in acres" and "P2 in inches" inputs are hidden in US mode (the main inputs are already in acres and inches). They still work from scripts and old settings files.
+
 ## [1.3.0-sc.1] South Carolina / US customary fork, 2026-12-30
 Modified copy of QEHT 1.3.0 (see NOTICE.md). The core, the rasters and the package stay in SI.
 ### Added

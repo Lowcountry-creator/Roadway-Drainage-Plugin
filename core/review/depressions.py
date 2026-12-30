@@ -34,6 +34,7 @@ is the case most worth a look.
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as U
 import numpy as np
 
 from ..flow.flats import _components
@@ -184,13 +185,13 @@ def depression_table(dem, filled, valid, geotransform, alignment=None, crossings
 
 
 def _note(row, near_m):
-    where = "against the road" if row["flag"] == FLAG_AT_ROAD else f"{row['dist_road_m']:.0f} m from the road"
-    text = (f"Filled {row['max_depth_m']:.2f} m deep, {row['area_m2']:,.0f} m2, "
-            f"{row['volume_m3']:,.0f} m3, {where}")
+    where = "against the road" if row["flag"] == FLAG_AT_ROAD else f"{U.tlen(row['dist_road_m'], '.0f')} from the road"
+    text = (f"Filled {U.tlen(row['max_depth_m'], '.2f')} deep, {U.tarea_m2(row['area_m2'], ',.0f', 'm2')}, "
+            f"{U.tvol(row['volume_m3'], ',.0f', 'm3')}, {where}")
     if row["nearest_uid"] is None:
         return text + "; no crossing on the road. Check whether the road ponds water here."
     if row["nearest_ch_dist_m"] > near_m:
-        return (text + f"; nearest crossing {row['nearest_uid']} is {row['nearest_ch_dist_m']:,.0f} m "
+        return (text + f"; nearest crossing {row['nearest_uid']} is {U.tlen(row['nearest_ch_dist_m'], ',.0f')} "
                 "along the road. Check for a culvert the DEM does not show, or a missing one.")
-    return (text + f"; crossing {row['nearest_uid']} is {row['nearest_ch_dist_m']:,.0f} m along "
+    return (text + f"; crossing {row['nearest_uid']} is {U.tlen(row['nearest_ch_dist_m'], ',.0f')} along "
             "the road. Check that its catchment drains this depression.")

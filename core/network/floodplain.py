@@ -28,6 +28,7 @@ truncated and say so in fp_note.
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as U
 import math
 
 import numpy as np
@@ -86,7 +87,7 @@ def profile_widths(chainage, z, crossing_ch, dzs=DZ, bed_window_m=50.0):
         if math.isclose(dz, 1.0):
             out["fp_ch_from_m"], out["fp_ch_to_m"] = a, b
         if tl or tr:
-            notes.append(f"dz {dz:g} m reaches the {'start' if tl else 'end'} of the profile "
+            notes.append(f"dz {U.tlen(dz, 'g')} reaches the {'start' if tl else 'end'} of the profile "
                          "(width is a lower bound)")
     return out, "; ".join(notes)
 

@@ -31,5 +31,24 @@ Changed files:
 New files: `core/units_us.py`, `tests/test_us_units.py`, `docs/SC_REVIEW.md`, `docs/SC_USAGE.md`,
 `NOTICE.md`.
 
-The numerical core, the rasters and the design hydrology package (schema `qeht-heas-1`) are
-unchanged and remain in SI units.
+## Changes (1.3.0-sc.2), 2026-12-30
+
+Changed files:
+
+| File | Change |
+|---|---|
+| `processing_provider/base.py` | Dialog inputs shown and typed in US customary units; log lines filtered to US units |
+| `processing_provider/alg_pipeline.py`, `processing_provider/alg_build_exchange.py` | Defaults through the units hook; settings file records its units |
+| `core/runoff/curve_number.py` | Wetlands (classes 90 and 95) are CN 98 |
+| `core/report/run_report.py`, `core/report/kmz.py`, `core/review/sheets.py`, `core/review/register.py`, `core/review/changes.py`, `core/network/profile.py` | Text, tables, scale bars and stationing in display units |
+| `core/network/coverage.py`, `core/network/mapped.py`, `core/network/floodplain.py`, `core/watershed/section.py`, `core/review/depressions.py`, `core/review/sensitivity.py`, `core/runoff/tc.py` | Note and flag text in display units |
+| `tests/__init__.py` | The upstream suites run in SI mode |
+| `tests/test_runoff.py` | Two expectations changed for the wetland CN |
+| `.github/workflows/tests.yml` | Runs `tests/qgis_us.py` |
+| `core/units_us.py`, `tests/test_us_units.py`, `docs/`, `metadata.txt`, `README.md`, `CHANGELOG.md` | Display-units switch, checks and change record |
+
+New file: `tests/qgis_us.py`.
+
+The numerical core, the rasters and the design hydrology package (schema `qeht-heas-1`) remain in
+SI units. With `QEHT_UNITS=si` every output text is the upstream text, except the wetland curve
+number.

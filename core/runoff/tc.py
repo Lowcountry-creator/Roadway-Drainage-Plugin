@@ -27,6 +27,7 @@ sources are in RANGES and in the run metadata tc_params_json.
 No QGIS imports, no GDAL.
 """
 
+from .. import units_us as _U
 import json
 import math
 
@@ -172,7 +173,9 @@ def tc_block(fp, ca, xs=None, sheet_n=None, kerby_n=None, p2_mm=None, channel_n=
         r = RANGES["kirpich"]
         out["tc_kirpich_flag"] = _range_flag([
             (_ok(A) and not r["area_km2"][0] <= A <= r["area_km2"][1],
-             f"area {A:.3g} km2 not in {r['area_km2'][0]}-{r['area_km2'][1]}"),
+             (f"area {A:.3g} km2 not in {r['area_km2'][0]}-{r['area_km2'][1]}" if not _U.is_us() else
+              f"area {_U._nice(A * _U.AC_PER_KM2)} ac not in {_U._nice(r['area_km2'][0] * _U.AC_PER_KM2)}-"
+              f"{_U._nice(r['area_km2'][1] * _U.AC_PER_KM2)} ac")),
             (not r["slope_pct"][0] <= 100 * S1085 <= r["slope_pct"][1],
              f"slope {100 * S1085:.2g} % not in {r['slope_pct'][0]:g}-{r['slope_pct'][1]:g}")])
         basis["kirpich"] = {"L_m": L, "S_m_m": S1085, "S_basis": "lfp_slope_1085"}
@@ -193,7 +196,8 @@ def tc_block(fp, ca, xs=None, sheet_n=None, kerby_n=None, p2_mm=None, channel_n=
         out["tc_kerby_kirpich_min"] = t_ov + t_ch
         out["tc_kerby_kirpich_flag"] = _range_flag([
             (Lov > RANGES["kerby_kirpich"]["overland_m_max"],
-             f"overland {Lov:.0f} m > {RANGES['kerby_kirpich']['overland_m_max']:g} m")])
+             f"overland {_U.tlen(Lov, '.0f')} > "
+             f"{_U.tlen(RANGES['kerby_kirpich']['overland_m_max'], 'g' if not _U.is_us() else ',.0f')}")])
         basis["kerby_kirpich"] = {"L_ov_m": Lov, "S_ov": Sov, "N": kerby_n, "t_ov_min": t_ov,
                                   "L_ch_m": Lch, "S_ch": Sch, "t_ch_min": t_ch}
     # SCS lag
@@ -207,7 +211,9 @@ def tc_block(fp, ca, xs=None, sheet_n=None, kerby_n=None, p2_mm=None, channel_n=
         out["tc_scs_lag_min"] = scs_lag_min(L, cn, 100.0 * Y)
         r = RANGES["scs_lag"]
         out["tc_scs_lag_flag"] = _range_flag([
-            (_ok(A) and A > r["area_km2_max"], f"area {A:.3g} km2 > {r['area_km2_max']:g}"),
+            (_ok(A) and A > r["area_km2_max"], (f"area {A:.3g} km2 > {r['area_km2_max']:g}" if not _U.is_us() else
+                                              f"area {_U._nice(A * _U.AC_PER_KM2)} ac > "
+                                              f"{_U._nice(r['area_km2_max'] * _U.AC_PER_KM2)} ac")),
             (not r["cn"][0] <= cn <= r["cn"][1], f"CN {cn:.0f} not in {r['cn'][0]:.0f}-{r['cn'][1]:.0f}")])
         basis["scs_lag"] = {"L_m": L, "CN": cn, "CN_field": cn_field, "Y_pct": 100.0 * Y,
                             "Y_basis": "catch_slope_horn (Horn mean)"}

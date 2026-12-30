@@ -48,6 +48,8 @@ jobs:
         run: python3 -u -m qeht.tests.qgis_smoke
       - name: Run the pipeline on the synthetic road site
         run: python3 -u -m qeht.tests.qgis_e2e
+      - name: Run the pipeline in US customary display mode and scan the outputs for metric
+        run: python3 -u -m qeht.tests.qgis_us
 
   citation:
     name: CITATION.cff is valid

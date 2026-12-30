@@ -29,6 +29,75 @@ class QehtAlgorithm(QgsProcessingAlgorithm):
     def createInstance(self):
         return type(self)()
 
+    # -- display units (fork 1.3.0-sc.2) -----------------------------
+    # In US mode (the default) every numeric input whose upstream label carries
+    # a metric unit is shown and typed in US customary units: the label, the
+    # default and the limits are converted here when the parameter is added,
+    # and parameterAsDouble converts the typed value back to SI, which is all
+    # the algorithms and the core ever see. With QEHT_UNITS=si nothing changes.
+
+    def addParameter(self, definition, createOutput=True):
+        from qgis.core import QgsProcessingParameterNumber, QgsProcessingParameterDefinition
+        from ..core import units_us as U
+        if U.is_us() and isinstance(definition, QgsProcessingParameterNumber):
+            name = definition.name()
+            label, factor = U.us_param(name, definition.description())
+            if label is not None:
+                definition.setDescription(label)
+                if factor != 1.0:
+                    self.__dict__.setdefault("_us_factors", {})[name] = factor
+                    d = definition.defaultValue()
+                    if name in U.US_DEFAULTS:
+                        definition.setDefaultValue(U.US_DEFAULTS[name])
+                    elif isinstance(d, (int, float)) and not isinstance(d, bool):
+                        definition.setDefaultValue(U.round3(d / factor))
+                    big = 1.0e300
+                    if -big < definition.minimum() < big:
+                        definition.setMinimum(definition.minimum() / factor)
+                    if -big < definition.maximum() < big:
+                        definition.setMaximum(definition.maximum() / factor)
+            if name in ("STREAM_ACRES", "TC_P2_IN"):       # the main input is already US
+                definition.setFlags(definition.flags() | QgsProcessingParameterDefinition.FlagHidden)
+        elif U.is_us() and isinstance(definition, QgsProcessingParameterDefinition):
+            definition.setDescription(U.us_label(definition.description()))
+        return super().addParameter(definition, createOutput)
+
+    def parameterAsDouble(self, parameters, name, context):
+        v = super().parameterAsDouble(parameters, name, context)
+        f = self.__dict__.get("_us_factors", {}).get(name)
+        return v * f if f else v
+
+    def us_factor(self, name):
+        """SI units per US unit of a numeric input (None when it has no unit),
+        whatever the current display mode."""
+        from ..core import units_us as U
+        f = self.__dict__.get("_us_factors", {}).get(name)
+        if f or U.is_us():
+            return f
+        d = self.parameterDefinition(name)
+        if d is None or name in ("STREAM_ACRES", "TC_P2_IN"):
+            return None
+        f = U.us_param(name, d.description())[1]
+        return f if f and f != 1.0 else None
+
+    def si_default(self, name):
+        """The SI value of a numeric parameter's default (for code that falls
+        back to the definition's default)."""
+        d = self.parameterDefinition(name)
+        v = d.defaultValue() if d is not None else None
+        f = self.__dict__.get("_us_factors", {}).get(name)
+        return v * f if (f and isinstance(v, (int, float))) else v
+
+    def __init_subclass__(cls, **kw):
+        # Log lines of every tool go through the display-unit text filter.
+        super().__init_subclass__(**kw)
+        fn = cls.__dict__.get("processAlgorithm")
+        if fn is not None and not getattr(fn, "_qeht_units", False):
+            def processAlgorithm(self, parameters, context, feedback, _fn=fn):
+                return _fn(self, parameters, context, display_feedback(feedback))
+            processAlgorithm._qeht_units = True
+            cls.processAlgorithm = processAlgorithm
+
     def helpUrl(self):
         """The tool's section of the user guide installed with the plugin (works offline)."""
         from .guide import guide_url
@@ -1018,3 +1087,55 @@ class QehtAlgorithm(QgsProcessingAlgorithm):
             else:
                 text = str(value)
             feedback.pushInfo(f"    {key}: {text}")
+
+
+def display_feedback(feedback):
+    """`feedback` itself in SI mode; in US mode a feedback that forwards to it
+    with the metric quantities of each log line rewritten in US units."""
+    from ..core import units_us as U
+    if feedback is None or not U.is_us() or isinstance(feedback, _DisplayFeedback):
+        return feedback
+    return _DisplayFeedback(feedback)
+
+
+def _display_feedback_class():
+    from qgis.core import QgsProcessingFeedback
+    from ..core import units_us as U
+
+    class DisplayFeedback(QgsProcessingFeedback):
+        def __init__(self, inner):
+            super().__init__(False)
+            self._inner = inner
+            inner.canceled.connect(self.cancel)
+            self.progressChanged.connect(inner.setProgress)
+            if inner.isCanceled():
+                self.cancel()
+
+        def pushInfo(self, info):
+            self._inner.pushInfo(U.us_text(info))
+
+        def pushWarning(self, warning):
+            self._inner.pushWarning(U.us_text(warning))
+
+        def reportError(self, error, fatalError=False):
+            self._inner.reportError(U.us_text(error), fatalError)
+
+        def pushDebugInfo(self, info):
+            self._inner.pushDebugInfo(U.us_text(info))
+
+        def pushCommandInfo(self, info):
+            self._inner.pushCommandInfo(info)
+
+        def pushConsoleInfo(self, info):
+            self._inner.pushConsoleInfo(info)
+
+        def pushFormattedMessage(self, html, text):
+            self._inner.pushFormattedMessage(html, text)
+
+        def setProgressText(self, text):
+            self._inner.setProgressText(U.us_text(text))
+
+    return DisplayFeedback
+
+
+_DisplayFeedback = _display_feedback_class()

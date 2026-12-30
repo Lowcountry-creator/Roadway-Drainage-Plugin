@@ -48,14 +48,15 @@ def test_mosaic():
 
 def test_unknowns_and_dual():
     print("\n2. Dual groups, unknown HSG and classes without a CN")
+    # fork 1.3.0-sc.2: wetlands (90, 95) carry CN 98 by user decision (upstream: no CN)
     lc = np.array([[30, 30, 90, 0]], float)
     hsg = np.array([[14, 0, 2, 2]], np.int8)
     cn = value_grid(lc, hsg, tr55_lookup("fair"))
     check("dual group (B/D) used as D: grassland-D 84",
-          cn[0, 0] == 84 and np.isnan(cn[0, 1]) and np.isnan(cn[0, 2]) and np.isnan(cn[0, 3]))
+          cn[0, 0] == 84 and np.isnan(cn[0, 1]) and cn[0, 2] == 98 and np.isnan(cn[0, 3]))
     b = runoff_block(np.ones(lc.shape, bool), lc, cn)
-    check("cells without a CN are reported, not invented (coverage 25 %)",
-          b["cn_ii"] == 84 and b["cn_coverage_pct"] == 25.0)
+    check("cells without a CN are reported, not invented (coverage 50 %; wetland 98)",
+          b["cn_ii"] == 91 and b["cn_coverage_pct"] == 50.0)
     check("wetland share counts only classified cells (1 of 3 = 33.3 %)",
           math.isclose(b["lc_pct_wetland"], 100 / 3) and math.isclose(b["lc_pct_grass"], 200 / 3))
 
