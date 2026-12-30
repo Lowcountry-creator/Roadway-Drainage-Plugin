@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+Thumbs.db
+*.qgz~
+*.qgs~
+*.aux.xml
+__pycache__/
+
+# local-only (not published)
+paper/
+docs/dev/
+private/
+docs/user-guide/figures/
+docs/user-guide/user-guide.html
